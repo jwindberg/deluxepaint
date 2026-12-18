@@ -131,7 +131,19 @@ A picture named on the command line is opened at start.
 
 - **Left button** paints in the foreground color. **Right button** paints in
   the background color, which erases.
-- **Menus**: File, Edit, Picture, Brush, Mode, Effect, Anim, Font and View. Shortcuts:
+- **Text and fonts**: the Text tool (`t`) types in the foreground colour
+  where you click; Return starts a new line, Backspace erases, and text
+  that reaches the picture's right edge goes on below where typing began.
+  Font ▸ Choose Font… (Ctrl+Shift+T, or the right button on the Text
+  tool) picks the font: the built-in 8 × 8 font, the system's TrueType
+  and OpenType fonts at any size, or Amiga bitmap fonts from folders
+  added with Font ▸ Add Font Folder… (DeluxePaint V's Font Dir), such as
+  DeluxePaint V's Kara colour fonts. A colour font paints in its own
+  colours and offers to put them in the palette. Bold (Ctrl+B), Italic
+  (Ctrl+I) and Underline (Ctrl+U) are drawn on any font, as the Amiga
+  did; Smooth Edges blends a system font's edges into the picture's
+  colours. The font is kept between runs.
+- **Menus**: File, Edit, Picture, Brush, Mode, Effect, Anim, Font, View and Help. Shortcuts:
   Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+Z
   undo, Ctrl+Shift+Z or Ctrl+Y redo, Ctrl+Q quit.
 - **Undo and redo** go back and forward many steps (up to 200, or 256 MB
@@ -330,7 +342,8 @@ A picture named on the command line is opened at start.
   saved what was under it and erased it again; the result looks the same.
 - Curves are quadratic Béziers through the drag points, and Bend is a single
   parabolic bulge. These approximate the original's conic routines.
-- Text uses a built-in 8x8 font at 1x, 2x and 3x instead of Amiga disk fonts.
+- The Choose Font dialog is the program's own, not the Amiga's ASL
+  requester, and adds the system's fonts and a search field.
 - The LightTable fades layers toward the background color; DeluxePaint V
   added black, which is the same on a black background.
 - The number keys step and play frames, as in DeluxePaint V; DeluxePaint I

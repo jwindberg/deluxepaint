@@ -290,7 +290,13 @@ fn act_button(dp: &mut Dp, but: u8, i: i32) {
                 dp.user_br()
             }
         }
-        11 => dp.new_imode(IMode::Text1),
+        11 => {
+            dp.new_imode(IMode::Text1);
+            // The right button: the Choose Font dialog (DeluxePaint V).
+            if but != 1 {
+                dp.show_font_chooser();
+            }
+        }
         12 => {
             if but == 1 {
                 dp.grid_on = !dp.grid_on

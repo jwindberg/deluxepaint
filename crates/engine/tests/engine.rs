@@ -1100,3 +1100,42 @@ mod pc_formats {
         }
     }
 }
+
+/// Amiga fonts: DeluxePaint V's own, when its disks are in reference/
+/// (they aren't committed, so these pass without them).
+mod amiga_fonts {
+    use dpaint_engine::amigafont::{read_contents, read_font};
+
+    fn file(path: &str) -> Option<Vec<u8>> {
+        std::fs::read(format!("{}/../../reference/DPaintV/{path}", env!("CARGO_MANIFEST_DIR"))).ok()
+    }
+
+    #[test]
+    fn contents_list_the_sizes() {
+        let Some(d) = file("DPAINTV_INSTALL/FONTS/DPAINT.FONT") else { return };
+        let sizes: Vec<u16> = read_contents(&d).iter().map(|s| s.ysize).collect();
+        assert_eq!(sizes, vec![5, 8]);
+    }
+
+    #[test]
+    fn a_one_color_font() {
+        let Some(d) = file("DPAINTV_INSTALL/FONTS/DPAINT/8") else { return };
+        let f = read_font(&d).unwrap();
+        assert_eq!((f.ysize, f.baseline), (8, 6));
+        assert!(!f.is_color());
+        let a = f.glyph('A').unwrap();
+        assert!(a.w > 0 && a.pixels.contains(&1));
+        assert!(a.pixels.iter().all(|&p| p <= 1));
+    }
+
+    #[test]
+    fn a_color_font() {
+        let Some(d) = file("DPAINTV_EXAMPLES/KARAFONTS/CHISELSCRIPT/86.8C") else { return };
+        let f = read_font(&d).unwrap();
+        assert_eq!((f.ysize, f.baseline), (86, 57));
+        assert_eq!(f.colors.len(), 8);
+        assert_eq!((f.colors[0], f.colors[1]), (0, 0xffcc44));
+        let a = f.glyph('A').unwrap();
+        assert!(a.pixels.iter().any(|&p| p > 1));
+    }
+}

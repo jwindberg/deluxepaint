@@ -3,6 +3,7 @@
 //! fill types and gradients, color cycling, resizing and IFF ILBM files. The app
 //! crate turns events into calls here.
 
+pub mod amigafont;
 pub mod anim;
 pub mod bitmap;
 pub mod brush;

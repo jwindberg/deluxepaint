@@ -14,8 +14,8 @@ the interface of a modern desktop paint program.
 | 4 | File formats | Done |
 | 5 | Colour mixer | Done |
 | 6 | Modern essentials and more formats | Done |
-| 7 | Fonts | Next |
-| 8 | Pattern and texture fills | Planned |
+| 7 | Fonts | Done |
+| 8 | Pattern and texture fills | Next |
 | 9 | Macros | Planned, low priority |
 | 10 | RGB (true-colour) pictures | Planned, low priority |
 
@@ -137,13 +137,24 @@ file formats.
   The tools/ install scripts build from source, as in RandomCard and
   Tempest. Not signed or notarized yet.
 
-### 7. Fonts: next
+### 7. Fonts: done
 
-- Real fonts for the Text tool: the system's fonts (TrueType and
-  OpenType) at any size, instead of the built-in 8×8 font.
-- Colour fonts, DeluxePaint V's own (the CD's Kara fonts).
+- Done: the Choose Font dialog (Font ▸ Choose Font…, or the right
+  button on the Text tool): families with a search field, styles, sizes,
+  Bold, Italic, Underline, Smooth Edges and a preview (`fontreq.rs`).
+- Done: the system's TrueType and OpenType fonts at any size, found in
+  the background at start (`fonts.rs`), drawn with fontdue; Smooth Edges
+  blends their edges into the nearest palette colours.
+- Done: Amiga bitmap fonts from folders the user adds (Font ▸ Add Font
+  Folder…, DeluxePaint V's Font Dir), colour fonts included
+  (`amigafont.rs` in the engine): the Kara fonts paint in their own
+  colours and offer their palette, as in DeluxePaint V.
+- Done: proportional text, kerning, wrapping at the right edge to below
+  where typing began, and Backspace that erases exactly each character.
+- Not shipped: the Kara fonts and DeluxePaint V's own font stay on the
+  CD; the user adds their folder.
 
-### 8. Pattern and texture fills: planned
+### 8. Pattern and texture fills: next
 
 DeluxePaint V's pattern and texture fills, with the CD's patterns and
 textures.

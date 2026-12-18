@@ -13,6 +13,8 @@ pub const MAX_RECENT: usize = 10;
 #[derive(Clone, Debug, Default)]
 pub struct Prefs {
     pub recent: Vec<PathBuf>,
+    pub font: Option<String>,
+    pub font_dirs: Vec<PathBuf>,
     /// The window's size in logical pixels.
     pub window: Option<(f64, f64)>,
     pub maximized: bool,
@@ -34,6 +36,8 @@ impl Prefs {
             let (k, v) = (k.trim(), v.trim());
             match k {
                 "recent" => p.recent.push(PathBuf::from(v)),
+                "font" => p.font = Some(v.to_string()),
+                "font_folder" => p.font_dirs.push(PathBuf::from(v)),
                 "window" => {
                     if let Some((w, h)) = v.split_once('x')
                         && let (Ok(w), Ok(h)) = (w.trim().parse(), h.trim().parse())
@@ -62,6 +66,12 @@ impl Prefs {
         out += &format!("maximized = {}\n", self.maximized);
         for (k, v) in &self.flags {
             out += &format!("{k} = {v}\n");
+        }
+        if let Some(f) = &self.font {
+            out += &format!("font = {f}\n");
+        }
+        for d in &self.font_dirs {
+            out += &format!("font_folder = {}\n", d.display());
         }
         for r in &self.recent {
             out += &format!("recent = {}\n", r.display());
@@ -109,6 +119,12 @@ impl Dp {
         }
         self.recent = p.recent.clone();
         self.sync_recent();
+        self.font_dirs = p.font_dirs.clone();
+        if let Some(c) = p.font.as_deref().and_then(crate::fonts::FontChoice::from_pref)
+            && let Ok(f) = crate::fonts::PaintFont::open(&c)
+        {
+            self.font = f;
+        }
         self.sync_menus();
     }
 
@@ -117,6 +133,8 @@ impl Dp {
     pub fn save_prefs(&mut self, window: Option<((f64, f64), bool)>) {
         let flags = self.pref_flags();
         let recent = self.recent.clone();
+        let font = Some(self.font.choice.to_pref());
+        let font_dirs = self.font_dirs.clone();
         let Some(p) = self.prefs.as_mut() else { return };
         if let Some((size, max)) = window {
             p.maximized = max;
@@ -126,6 +144,8 @@ impl Dp {
         }
         p.flags = flags;
         p.recent = recent;
+        p.font = font;
+        p.font_dirs = font_dirs;
         p.save();
     }
 

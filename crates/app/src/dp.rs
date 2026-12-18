@@ -132,7 +132,9 @@ pub struct TextState {
     pub x: i32,
     pub y: i32,
     pub x0: i32,
-    pub typed: Vec<(i32, i32, char)>,
+    /// Each character typed on the line: where the pen was, the
+    /// character, and the box it painted (Backspace puts that back).
+    pub typed: Vec<(i32, i32, char, Option<Rect>)>,
     pub active: bool,
     pub blink: u32,
 }
@@ -159,6 +161,8 @@ pub enum Request {
     SaveCamera,
     /// Picture ▸ Spare Page ▸ Open into Spare.
     LoadSpare,
+    /// Font ▸ Add Font Folder…
+    AddFontFolder,
     /// Save after the lossy-format warning (`files::PendingSave`).
     SavePending,
     /// Or save it as IFF instead.
@@ -262,7 +266,11 @@ pub struct Dp {
     pub bp: (i32, i32),
     pub(crate) prevp: (i32, i32),
     pub text: TextState,
-    pub font_scale: i32,
+    /// The Text tool's font (`fonts.rs`), the fonts found, and the folders
+    /// of Amiga fonts the user added.
+    pub font: crate::fonts::PaintFont,
+    pub font_catalog: crate::fonts::Catalog,
+    pub font_dirs: Vec<PathBuf>,
     pub tgrid: (i32, i32),
     pub grorg: (i32, i32),
     pub siz: i32,
@@ -502,7 +510,9 @@ impl Dp {
             bp: (0, 0),
             prevp: (0, 0),
             text: TextState::default(),
-            font_scale: 2,
+            font: crate::fonts::PaintFont::builtin(),
+            font_catalog: crate::fonts::Catalog::default(),
+            font_dirs: Vec::new(),
             tgrid: (8, 8),
             grorg: (0, 0),
             siz: 1,
@@ -956,7 +966,8 @@ impl Dp {
     pub fn sync_menus(&mut self) {
         let legal: Vec<bool> = (0..PaintMode::MENU.len()).map(|i| self.legal_mode(i)).collect();
         let user_mode = self.user_mode;
-        let scale = self.font_scale;
+        let fc = &self.font.choice;
+        let font_flags = (fc.bold, fc.italic, fc.underline, fc.smooth, fc.kind == crate::fonts::Kind::Vector);
         let depth = self.fmt.depth;
         let flags = (
             self.mid_handle,
@@ -996,7 +1007,13 @@ impl Dp {
                 item.checked = i == user_mode;
                 item.enabled = legal[i];
             }
-            Some(Cmd::Font(i)) => item.checked = menus::FONT_SCALES[i] == scale,
+            Some(Cmd::FontBold) => item.checked = font_flags.0,
+            Some(Cmd::FontItalic) => item.checked = font_flags.1,
+            Some(Cmd::FontUnderline) => item.checked = font_flags.2,
+            Some(Cmd::FontSmooth) => {
+                item.checked = font_flags.3;
+                item.enabled = font_flags.4;
+            }
             Some(Cmd::Depth(d)) => item.checked = d == depth,
             Some(Cmd::PrefHandle) => item.checked = flags.0,
             Some(Cmd::PrefCoords) => item.checked = flags.1,
@@ -3010,8 +3027,14 @@ impl Dp {
 
     // ---- Text (TEXT.C) ----
 
+    /// The text cursor's box: a character cell, and how far it reaches
+    /// above the baseline (`cw`, `ch`, `cyoffs`).
     pub fn char_size(&self) -> (i32, i32) {
-        (8 * self.font_scale, 8 * self.font_scale)
+        (self.font.cell_width(), self.font.line_height())
+    }
+
+    pub fn char_ascent(&self) -> i32 {
+        self.font.ascent()
     }
 
     fn start_text(&mut self) {
@@ -3040,10 +3063,17 @@ impl Dp {
                 self.new_imode(back);
             }
             Key::Backspace => {
-                if let Some((x, y, _)) = self.text.typed.pop() {
-                    let r = Rect::new(x, y - 6 * self.font_scale, cw, ch);
-                    self.canvas.copy_rect_from(&self.undo, r);
+                if let Some((x, y, _, r)) = self.text.typed.pop() {
+                    if let Some(r) = r {
+                        self.canvas.copy_rect_from(&self.undo, r);
+                        // Put back what neighbours painted over it.
+                        let rest: Vec<_> = self.text.typed.iter().filter(|t| t.3.is_some_and(|q| q.intersect(&r).is_some())).copied().collect();
+                        for (px, py, c, _) in rest {
+                            self.draw_char(c, px, py);
+                        }
+                    }
                     self.text.x = x;
+                    self.text.y = y;
                 }
             }
             Key::Return => {
@@ -3056,12 +3086,21 @@ impl Dp {
             Key::Up => self.text.y -= ch,
             Key::Down => self.text.y += ch,
             Key::Char(c) if !c.is_control() => {
-                let (x, y) = (self.text.x, self.text.y);
-                if x + cw <= self.clip().right() {
-                    self.draw_char(*c, x, y);
-                    self.text.typed.push((x, y, *c));
+                let prev = self.text.typed.last().filter(|t| t.1 == self.text.y).map(|t| t.2);
+                if let Some(p) = prev {
+                    self.text.x += self.font.kern(p, *c);
                 }
-                self.text.x += cw;
+                let g = self.font.glyph(*c);
+                // Past the picture's right edge: on to the next line,
+                // below where typing began (DeluxePaint V).
+                if self.text.x + g.advance > self.clip().right() && self.text.x > self.text.x0 {
+                    self.text.x = self.text.x0;
+                    self.text.y += ch;
+                }
+                let (x, y) = (self.text.x, self.text.y);
+                let r = self.draw_char(*c, x, y);
+                self.text.typed.push((x, y, *c, r));
+                self.text.x += g.advance;
             }
             _ => return false,
         }
@@ -3069,22 +3108,49 @@ impl Dp {
         true
     }
 
-    /// A character into the picture, its baseline at y (`mDispChar`).
-    fn draw_char(&mut self, c: char, x: i32, y: i32) {
-        let g = crate::screen::glyph(c);
-        let s = self.font_scale;
-        let clip = self.clip();
-        let color = self.ps.solid_color();
-        for (row, bits) in g.iter().enumerate() {
-            for col in 0..8 {
-                if bits & (1 << col) != 0 {
-                    let r = Rect::new(x + col * s, y + (row as i32 - 6) * s, s, s);
-                    if let Some(r) = r.intersect(&clip) {
-                        self.canvas.fill_rect(r, color);
-                    }
+    /// A character into the picture, the pen at x on the baseline y
+    /// (`mDispChar`): in the foreground colour, or a colour font's own
+    /// colours. Returns the box it painted.
+    fn draw_char(&mut self, c: char, x: i32, y: i32) -> Option<Rect> {
+        let g = self.font.glyph(c);
+        let box_ = Rect::new(x + g.left, y + g.top, g.w, g.h).intersect(&self.clip())?;
+        let fg = self.ps.solid_color();
+        let ink = self.font.ink();
+        let smooth = self.font.choice.smooth;
+        let n = self.n_colors;
+        let colors = self.colors;
+        for py in box_.y..box_.bottom() {
+            for px in box_.x..box_.right() {
+                let v = g.px[((py - y - g.top) * g.w + px - x - g.left) as usize];
+                if v == 0 {
+                    continue;
                 }
+                let i = (py * self.canvas.w + px) as usize;
+                let p = &mut self.canvas.pixels[i];
+                *p = match ink {
+                    crate::fonts::Ink::Index => v.min((n - 1) as u8),
+                    crate::fonts::Ink::Coverage if !smooth => {
+                        if v < 128 {
+                            continue;
+                        }
+                        fg
+                    }
+                    crate::fonts::Ink::Coverage => {
+                        if v > 247 {
+                            fg
+                        } else {
+                            let (a, b) = (colors[*p as usize], colors[fg as usize]);
+                            let mix = |sh: u32| {
+                                let (ca, cb) = ((a >> sh) & 255, (b >> sh) & 255);
+                                ((ca * (255 - v as u32) + cb * v as u32 + 127) / 255) << sh
+                            };
+                            dpaint_engine::palette::nearest(&colors, n, mix(16) | mix(8) | mix(0))
+                        }
+                    }
+                };
             }
         }
+        Some(box_)
     }
 
     // ------------------------------------------------------------------
@@ -3268,6 +3334,10 @@ impl Dp {
     /// right and down by dx, dy.
     pub fn mw_scroll(&mut self, dx: i32, dy: i32) {
         let (px, py) = self.pointer;
+        if let Some(crate::requesters::Requester::Font(f)) = &mut self.requester {
+            crate::fontreq::wheel(f, px, py, dy);
+            return;
+        }
         if self.mag_on && self.mag_pane().contains(px, py) {
             self.mag_pos.0 -= dx;
             self.mag_pos.1 -= dy;
@@ -3379,7 +3449,11 @@ impl Dp {
                     'o' => self.command(Cmd::Load),
                     's' if self.shift => self.command(Cmd::SaveAs),
                     's' => self.command(Cmd::Save),
+                    't' if self.shift => self.command(Cmd::ChooseFont),
                     't' => self.command(Cmd::TranslucencySettings),
+                    'b' => self.command(Cmd::FontBold),
+                    'i' => self.command(Cmd::FontItalic),
+                    'u' => self.command(Cmd::FontUnderline),
                     'q' => self.command(Cmd::Quit),
                     c @ '1'..='4' => self.command(Cmd::LightTableLayer(c as u8 - b'1')),
                     '=' | '+' => self.command(Cmd::ZoomIn),
@@ -3503,6 +3577,7 @@ impl Dp {
     /// One 60 Hz tick: color cycling, the airbrush while held, the text
     /// cursor's blink.
     pub fn tick(&mut self) {
+        self.font_req_poll();
         self.cycle_tick();
         self.play_tick();
         self.move_tick();
@@ -3671,7 +3746,17 @@ impl Dp {
             Cmd::BendH => self.new_imode(IMode::HBend),
             Cmd::BendV => self.new_imode(IMode::VBend),
             Cmd::Mode(i) => self.set_mode_menu(i),
-            Cmd::Font(i) => self.font_scale = menus::FONT_SCALES[i],
+            Cmd::ChooseFont => self.show_font_chooser(),
+            Cmd::FontBold => self.toggle_font_style(|c| c.bold = !c.bold),
+            Cmd::FontItalic => self.toggle_font_style(|c| c.italic = !c.italic),
+            Cmd::FontUnderline => self.toggle_font_style(|c| c.underline = !c.underline),
+            Cmd::FontSmooth => self.toggle_font_style(|c| c.smooth = !c.smooth),
+            Cmd::AddFontFolder => self.requests.push(Request::AddFontFolder),
+            Cmd::ForgetFontFolders => {
+                self.font_dirs.clear();
+                self.find_fonts();
+                self.save_prefs(None);
+            }
             Cmd::PrefHandle => self.mid_handle = !self.mid_handle,
             Cmd::PrefCoords => {
                 self.disp_coords = !self.disp_coords;

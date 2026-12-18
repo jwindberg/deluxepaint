@@ -25,6 +25,8 @@ pub enum After {
     CameraNew,
     /// A save to a format that loses something (`files::PendingSave`).
     LossySave,
+    /// A colour font was chosen: take its colours (`fontreq.rs`).
+    FontColors,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,7 +179,7 @@ impl Dp {
                     down: None,
                 }
             }
-            After::LossySave => return,
+            After::LossySave | After::FontColors => return,
             After::CameraNew => {
                 if !self.modified() {
                     return self.proceed(after);
@@ -254,6 +256,7 @@ impl Dp {
             After::CameraNew => self.camera_make(crate::camera::Make::New),
             After::OpenRecent(i) => self.open_recent(i),
             After::LossySave => {}
+            After::FontColors => self.use_font_colors(),
         }
     }
 

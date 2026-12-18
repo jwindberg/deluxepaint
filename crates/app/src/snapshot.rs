@@ -16,6 +16,11 @@ use crate::screen::Screen;
 fn cmd(name: &str) -> Option<Cmd> {
     Some(match name {
         "about" => Cmd::About,
+        "choosefont" => Cmd::ChooseFont,
+        "bold" => Cmd::FontBold,
+        "italic" => Cmd::FontItalic,
+        "underline" => Cmd::FontUnderline,
+        "smooth" => Cmd::FontSmooth,
         "palette" => Cmd::Palette,
         "brushpal" => Cmd::UseBrushPalette,
         "flipx" => Cmd::FlipH,
@@ -100,6 +105,50 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
                     input::mouse(&mut dp, Why::Moved, b, x, y);
                 }
                 input::mouse(&mut dp, Why::Up, b, x1, y1);
+            }
+            // Text typed: the rest of the command (each `_` a space).
+            Some("bs") => {
+                for _ in 0..n(1).max(1) {
+                    dp.key(Key::Backspace);
+                }
+            }
+            Some("type") => {
+                let s = w[1..].join(" ");
+                for c in s.chars() {
+                    dp.key(Key::Char(if c == '_' { ' ' } else { c }));
+                }
+            }
+            // Fonts: from a folder only (fontdir; none of the system's,
+            // so pictures don't depend on this machine), or the system's
+            // as well (sysfonts); wait for them, then a font by family
+            // name and size.
+            Some("fontdir") => {
+                dp.font_dirs.push(w[1].into());
+                dp.font_catalog = crate::fonts::Catalog::find(dp.font_dirs.clone(), false);
+            }
+            Some("sysfonts") => dp.find_fonts(),
+            Some("waitfonts") => {
+                dp.font_catalog.wait();
+                dp.font_req_poll();
+            }
+            Some("font") => {
+                let fams = dp.font_catalog.wait();
+                let name = w[1].replace('_', " ");
+                let size: i32 = w.get(2).and_then(|s| s.parse().ok()).unwrap_or(16);
+                if let Some(f) = fams.iter().find(|f| f.name.eq_ignore_ascii_case(&name)) {
+                    let face = f.faces.iter().min_by_key(|x| (x.size - size).abs() + 1000 * i32::from(x.bold || x.italic)).unwrap();
+                    dp.set_font(crate::fonts::FontChoice {
+                        family: f.name.clone(),
+                        kind: f.kind,
+                        path: face.path.clone(),
+                        index: face.index,
+                        style: face.style.clone(),
+                        size: if f.kind == crate::fonts::Kind::Amiga { face.size } else { size },
+                        ..dp.font.choice.clone()
+                    });
+                } else {
+                    eprintln!("no font {name}");
+                }
             }
             Some("key") => {
                 if let Some(c) = w.get(1).and_then(|s| s.chars().next()) {

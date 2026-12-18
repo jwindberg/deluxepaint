@@ -25,6 +25,8 @@ mod movereq;
 mod modes;
 mod panel;
 mod prefs;
+mod fonts;
+mod fontreq;
 mod print;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -496,6 +498,7 @@ impl ApplicationHandler for App {
                 || self.dp.text.active
                 || self.dp.playing()
                 || self.dp.move_showing()
+                || self.dp.font_req_waiting()
             {
                 self.request_redraw();
             }
@@ -540,6 +543,7 @@ fn main() {
     }
     let mut dp = Dp::new(Format::new(depth), size.0, size.1);
     dp.apply_prefs(&prefs::Prefs::load());
+    dp.find_fonts();
     dp.mark_saved();
     let event_loop = EventLoop::new().expect("starting the event loop");
     #[cfg(target_os = "macos")]

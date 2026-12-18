@@ -123,7 +123,13 @@ pub enum Cmd {
     // Mode
     Mode(usize),
     // Font
-    Font(usize),
+    ChooseFont,
+    FontBold,
+    FontItalic,
+    FontUnderline,
+    FontSmooth,
+    AddFontFolder,
+    ForgetFontFolders,
     // Prefs
     PrefHandle,
     PrefCoords,
@@ -176,9 +182,6 @@ pub struct Menu {
     pub title: &'static str,
     pub items: Vec<Item>,
 }
-
-/// The built-in fonts the Font menu offers: the 8x8 font at these scales.
-pub const FONT_SCALES: [i32; 3] = [1, 2, 3];
 
 /// Picture sizes File > New offers; the last means the window's size.
 pub const NEW_SIZES: [(i32, i32); 7] = [
@@ -449,9 +452,13 @@ pub fn build() -> Vec<Menu> {
         Menu {
             title: "Font",
             items: vec![
-                it("Small (8 px)", "", Cmd::Font(0)),
-                it("Medium (16 px)", "", Cmd::Font(1)),
-                it("Large (24 px)", "", Cmd::Font(2)),
+                it("Choose Font…", "Ctrl+Shift+T", Cmd::ChooseFont),
+                sep(it("Bold", "Ctrl+B", Cmd::FontBold)),
+                it("Italic", "Ctrl+I", Cmd::FontItalic),
+                it("Underline", "Ctrl+U", Cmd::FontUnderline),
+                it("Smooth Edges", "", Cmd::FontSmooth),
+                sep(it("Add Font Folder…", "", Cmd::AddFontFolder)),
+                it("Forget Font Folders", "", Cmd::ForgetFontFolders),
             ],
         },
         Menu {
@@ -695,7 +702,7 @@ impl MenuState {
     }
 }
 
-fn check_mark(s: &mut Screen, x: i32, y: i32, c: u16) {
+pub(crate) fn check_mark(s: &mut Screen, x: i32, y: i32, c: u16) {
     // A tick: down-right three, then up-right five, two pixels thick.
     let pts = [
         (0, 3),

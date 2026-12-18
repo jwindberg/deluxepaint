@@ -780,6 +780,19 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
                 load_spare(dp, &p);
             }
         }
+        Request::AddFontFolder => {
+            let mut d = rfd::FileDialog::new().set_title("Add Font Folder");
+            if let Some(last) = dp.font_dirs.last() {
+                d = d.set_directory(last);
+            }
+            if let Some(p) = d.pick_folder()
+                && !dp.font_dirs.contains(&p)
+            {
+                dp.font_dirs.push(p);
+                dp.find_fonts();
+                dp.save_prefs(None);
+            }
+        }
         Request::Quit => return true,
     }
     false

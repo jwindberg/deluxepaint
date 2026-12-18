@@ -178,14 +178,14 @@ fn feedback(dp: &Dp, bm: &mut Bitmap) {
         IMode::SymCent => xhair(dp, bm, mx, my),
         IMode::Text1 | IMode::Text2 => {
             let (cw, ch) = dp.char_size();
-            let s = dp.font_scale;
+            let asc = dp.char_ascent();
             if up && dp.text.active {
                 if (dp.text.blink / 20).is_multiple_of(2) {
-                    let r = Rect::new(dp.text.x, dp.text.y - 6 * s, cw, ch);
+                    let r = Rect::new(dp.text.x, dp.text.y - asc, cw, ch);
                     draw::xor_frame(bm, &clip, n, r);
                 }
             } else if up || dp.down {
-                let r = Rect::new(mx, my - 6 * s, cw, ch);
+                let r = Rect::new(mx, my - asc, cw, ch);
                 draw::xor_frame(bm, &clip, n, r);
             }
         }
