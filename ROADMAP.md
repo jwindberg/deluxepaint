@@ -16,7 +16,7 @@ the interface of a modern desktop paint program.
 | 6 | Modern essentials and more formats | Done |
 | 7 | Fonts | Done |
 | 8 | Pattern and texture fills | Done |
-| 9 | RGB (true-colour) pictures | Next |
+| 9 | RGB (true-colour) pictures | In progress: stage 1 done |
 | 10 | Macros | Planned |
 
 ### 1. Painting core: done
@@ -171,7 +171,7 @@ file formats.
   (`assets/patterns`, `assets/textures`, the user's choice), and
   Fill Type ▸ Load Pattern… and Texture ▸ Load… start there.
 
-### 9. RGB (true-colour) pictures: next
+### 9. RGB (true-colour) pictures: in progress
 
 Moved ahead of macros by the user (2026-12-18), as worth more to a
 modern paint program.
@@ -199,6 +199,41 @@ In stages, each usable on its own:
 3. Everything else given an RGB meaning or greyed with a reason: colour
    cycling, Shade and Range, stencils by colour, frame palettes, the
    animation and AnimBrush paths.
+
+Stage 1 done (2026-12-18):
+
+- Pixels are 32-bit everywhere (`bitmap::Pixel`): a palette index, or in
+  an RGB picture 0xRRGGBB. Indexed pictures behave exactly as before
+  (old and new builds' snapshots compared pixel for pixel).
+- `PaintState::rgb`: `nearest` and `rgb_of` are the identity, so every
+  mode that mixes colours keeps the mix; Xor complements 24 bits.
+- `Dp::rgb`, `rgbmode.rs`: Picture ▸ Mode ▸ Indexed / RGB (Indexed asks
+  when colours would be lost: best palette of the current size, dithered
+  as the preference says); every frame, the spare page, the brushes,
+  the AnimBrush, the fixed background and the colours in use convert.
+  `fg`/`bg` are colours in an RGB picture; palette cells, the mixer and
+  the eyedropper set them (`slot_pixel`, `pixel_slot`).
+- Opening: more than 256 colours opens as RGB (`Opened::full`, from
+  `formats::read` and `iff::read_ilbm_full`, HAM and 24-bit included);
+  an indexed picture opened over an RGB one is indexed again; into a
+  frame of an RGB animation it is converted.
+- Saving: 24-bit ILBM (red planes first, palette in the CMAP);
+  PNG/JPEG/BMP/WebP/TIFF in full colour; GIF, PCX, PBM, ANIM and animated
+  GIF in the best 256 with a warning; APNG in full colour. Brushes:
+  24-bit ILBM with a mask plane (read back too), PNG and WebP with alpha.
+- Shown through the true-colour layer (`Screen::picture`, and
+  `magnify_rgb` for the magnifier); the current-colours box too.
+- Already in from stage 2: gradients run smoothly through the range's
+  colours (`FillSource::ramp`); brushes, Smooth, Blend, Smear,
+  Translucency, Process, texture, media and Anti-alias all work in full
+  colour; Scale Picture's smooth scaling and Morph keep full colour.
+- Greyed in RGB until stage 3 (`dp::rgb_unready`): Shade and Cycle
+  modes, colour cycling, Make/Remake Stencil, frame palettes, Remap.
+
+Left for stage 2: the Fill Type requester's range strip still shows
+palette steps; check every brush transform and the perspective and
+camera paths with RGB pixels; the clipboard and printing paths were
+fixed but want a look on Mac and Windows.
 
 ### 10. Macros: planned
 

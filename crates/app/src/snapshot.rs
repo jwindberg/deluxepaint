@@ -75,6 +75,8 @@ fn cmd(name: &str) -> Option<Cmd> {
         "perspfill" => Cmd::PerspFill,
         "depth6" => Cmd::Depth(6),
         "depth2" => Cmd::Depth(2),
+        "rgb" => Cmd::PicMode(true),
+        "indexed" => Cmd::PicMode(false),
 
         "panel" => Cmd::TogglePanel,
         _ => return None,
@@ -174,6 +176,15 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             Some("fkey") => dp.key(Key::F(n(1) as u8)),
             Some("return") => dp.key(Key::Return),
             Some("esc") => dp.key(Key::Esc),
+            // Carries out a save the loss warning let go (no dialogs).
+            Some("savepending") => {
+                let reqs = std::mem::take(&mut dp.requests);
+                for r in reqs {
+                    if matches!(r, crate::dp::Request::SavePending) {
+                        crate::files::handle(&mut dp, r);
+                    }
+                }
+            }
             Some("requests") => println!("requests: {:?} modified: {}", dp.requests, dp.modified()),
             Some("shift") => dp.shift = n(1) != 0,
             Some("alt") => dp.alt = n(1) != 0,
@@ -239,7 +250,13 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             }
             Some("movedraw") => dp.run_move(crate::movereq::Paint::Draw),
             Some("movetrails") => dp.run_move(crate::movereq::Paint::Trails),
-            Some("fg") => dp.ps.fg = n(1) as u8,
+            Some("fg") => dp.ps.fg = dp.slot_pixel(n(1) as usize),
+            // `gradient` with no dither: a vertical gradient fill in bands.
+            Some("gradient") => {
+                use dpaint_engine::filltype::{Dither, FillStyle, Gradient};
+                dp.fill_type.style = FillStyle::Range(Gradient::Vertical);
+                dp.fill_type.dither = if w.get(1) == Some(&"smooth") { Dither::Smooth } else { Dither::None };
+            }
             Some("setcolor") => dp.set_color(n(1) as usize, u32::from_str_radix(w[2], 16).unwrap_or(0)),
             Some("goframe") => dp.go_frame((n(1) - 1).max(0) as usize),
             Some("library") => println!("library: {:?}", crate::library::folder(w[1])),
@@ -247,6 +264,7 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             Some("loadpal") => crate::files::load_palette(&mut dp, std::path::Path::new(w[1])),
             Some("texture") => crate::files::load_texture(&mut dp, std::path::Path::new(w[1])),
             Some("pattern") => crate::files::load_pattern(&mut dp, std::path::Path::new(w[1])),
+            Some("savebrush") => crate::files::save_brush_to(&mut dp, std::path::Path::new(w[1])),
             Some("loadbrush") => crate::files::load_brush(&mut dp, std::path::Path::new(w[1])),
             Some("loadanim") => crate::files::load_anim(&mut dp, std::path::Path::new(w[1])),
             Some("wheel") => dp.mw_scroll(n(1), n(2)),
@@ -264,13 +282,15 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
         }
     }
     eprintln!(
-        "imode={:?} fg={} bg={} pen={} mode={:?} zoom={}",
+        "imode={:?} fg={:x} bg={:x} pen={} mode={:?} zoom={} rgb={} colors={}",
         dp.imode,
         dp.ps.fg,
         dp.ps.bg,
         dp.pen,
         dp.ps.mode,
-        if dp.mag_on { dp.mag_n } else { 0 }
+        if dp.mag_on { dp.mag_n } else { 0 },
+        dp.rgb,
+        dp.n_colors
     );
     let mut s = Screen::new(dp.sw(), dp.sh());
     render::compose(&dp, &mut s);

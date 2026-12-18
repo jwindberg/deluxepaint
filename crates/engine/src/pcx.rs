@@ -61,7 +61,9 @@ pub fn read_pcx(data: &[u8]) -> Option<Pcx> {
         (8, 1) => {
             let mut bm = Bitmap::new(w32, h32, 0);
             for y in 0..h {
-                bm.pixels[y * w..(y + 1) * w].copy_from_slice(&raw[y * line..y * line + w]);
+                for (d, &s) in bm.pixels[y * w..(y + 1) * w].iter_mut().zip(&raw[y * line..y * line + w]) {
+                    *d = s as u32;
+                }
             }
             // The 256-color palette follows a 0x0C byte at the end.
             let colors = if data.len() >= 769 && data[data.len() - 769] == 0x0c {
@@ -103,7 +105,7 @@ pub fn read_pcx(data: &[u8]) -> Option<Pcx> {
                         let byte = raw[y * line + x / per];
                         v = (byte >> (8 - bpp * (x % per + 1))) & ((1 << bpp) - 1) as u8;
                     }
-                    bm.pixels[y * w + x] = v;
+                    bm.pixels[y * w + x] = v as u32;
                 }
             }
             let n = 1usize << (bpp * planes);
@@ -148,7 +150,9 @@ pub fn write_pcx(bm: &Bitmap, colors: &[Rgb]) -> Vec<u8> {
     out[68] = 1;
     let mut row = vec![0u8; bpl];
     for y in 0..h {
-        row[..w].copy_from_slice(&bm.pixels[y * w..(y + 1) * w]);
+        for (d, &s) in row[..w].iter_mut().zip(&bm.pixels[y * w..(y + 1) * w]) {
+            *d = s as u8;
+        }
         rle_row(&row, &mut out);
     }
     out.push(0x0c);

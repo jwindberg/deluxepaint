@@ -17,7 +17,7 @@ use std::sync::Arc;
 use dpaint_engine::paint::{AntiAlias, Effects, Process};
 use dpaint_engine::perspective::{self, Persp};
 use dpaint_engine::resize;
-use dpaint_engine::{Bitmap, PaintMode, PaintState, Rect};
+use dpaint_engine::{Bitmap, PaintMode, PaintState, Pixel, Rect};
 
 use crate::anim::{AnimState, CelOp};
 use crate::confirm::After;
@@ -177,6 +177,9 @@ pub enum Request {
 pub struct Dp {
     pub fmt: Format,
     pub n_colors: usize,
+    /// An RGB (true-color) picture: pixels are 0xRRGGBB, and the palette
+    /// is only the colors to pick from.
+    pub rgb: bool,
     pub canvas: Bitmap,
     pub undo: Bitmap,
     /// Animation: the frames, playing, the LightTable and the AnimBrush.
@@ -189,7 +192,7 @@ pub struct Dp {
     /// Undo and redo steps (`history.rs`).
     pub history: crate::history::History,
     pub spare: Option<Bitmap>,
-    pub spare_xpc: u8,
+    pub spare_xpc: Pixel,
     new_spare: bool,
 
     pub colors: [Rgb; MAX_COLORS],
@@ -228,13 +231,13 @@ pub struct Dp {
     /// The Mode menu's choice (0..=6).
     pub user_mode: usize,
     cyc_paint: bool,
-    cyc_range: Option<(u8, u8)>,
+    cyc_range: Option<(Pixel, Pixel)>,
 
     /// The pen number, or `USER_BRUSH`.
     pub pen: i32,
     pub pen_brush: Brush,
     pub brush: Option<Brush>,
-    orig_brush: Option<Brush>,
+    pub orig_brush: Option<Brush>,
     xform: Xform,
 
     // The mode machine.
@@ -459,6 +462,7 @@ impl Dp {
         let mut dp = Self {
             fmt,
             n_colors: n,
+            rgb: false,
             canvas: Bitmap::new(w, h, 0),
             undo: Bitmap::new(w, h, 0),
             undo_extra: None,
@@ -879,27 +883,71 @@ impl Dp {
         }
     }
 
-    /// Picks the foreground color (`CPChgCol`).
-    pub fn cp_chg_col(&mut self, c: u8) {
-        self.ps.fg = c.min((self.n_colors - 1) as u8);
+    /// Picks the foreground color (`CPChgCol`): a palette index, or in
+    /// an RGB picture a color.
+    pub fn cp_chg_col(&mut self, c: Pixel) {
+        if self.rgb {
+            self.ps.fg = c & 0xffffff;
+            return;
+        }
+        self.ps.fg = c.min((self.n_colors - 1) as Pixel);
         self.set_cyc_paint();
     }
 
     /// Picks the background color (`CPChgBg`).
-    pub fn cp_chg_bg(&mut self, c: u8) {
-        if (c as usize) < self.n_colors {
+    pub fn cp_chg_bg(&mut self, c: Pixel) {
+        if self.rgb {
+            self.ps.bg = c & 0xffffff;
+        } else if (c as usize) < self.n_colors {
             self.ps.bg = c;
         }
     }
 
+    /// What palette slot `i` paints with: the index, or in an RGB
+    /// picture the slot's color.
+    pub fn slot_pixel(&self, i: usize) -> Pixel {
+        if self.rgb {
+            self.colors[i.min(MAX_COLORS - 1)]
+        } else {
+            i as Pixel
+        }
+    }
+
+    /// The palette slot pixel `p` stands for: in an RGB picture the
+    /// first slot of that color, if any.
+    pub fn pixel_slot(&self, p: Pixel) -> Option<usize> {
+        if self.rgb {
+            self.colors[..self.n_colors].iter().position(|&c| c == p)
+        } else {
+            Some(p as usize)
+        }
+    }
+
+    /// The color pixel `p` shows.
+    pub fn pixel_rgb(&self, p: Pixel) -> Rgb {
+        if self.rgb {
+            p & 0xffffff
+        } else {
+            self.display_colors()[(p as usize).min(MAX_COLORS - 1)]
+        }
+    }
+
+    /// What XOR feedback complements: every plane, or all 24 bits of an
+    /// RGB picture.
+    pub fn xor_n(&self) -> usize {
+        if self.rgb { 1 << 24 } else { self.n_colors }
+    }
+
     fn inc_fg(&mut self, inc: i32) {
         let n = self.n_colors as i32;
-        self.cp_chg_col(((self.ps.fg as i32 + inc).rem_euclid(n)) as u8);
+        let cur = self.pixel_slot(self.ps.fg).unwrap_or(0) as i32;
+        self.cp_chg_col(self.slot_pixel((cur + inc).rem_euclid(n) as usize));
     }
 
     fn inc_bg(&mut self, inc: i32) {
         let n = self.n_colors as i32;
-        self.cp_chg_bg(((self.ps.bg as i32 + inc).rem_euclid(n)) as u8);
+        let cur = self.pixel_slot(self.ps.bg).unwrap_or(0) as i32;
+        self.cp_chg_bg(self.slot_pixel((cur + inc).rem_euclid(n) as usize));
     }
 
     /// Follows the foreground color into its range, as DeluxePaint V
@@ -933,14 +981,14 @@ impl Dp {
     fn apply_range(&mut self) {
         let r = self.ranges[self.cur_range];
         if r.is_set() {
-            self.ps.shade_low = r.low;
-            self.ps.shade_high = r.high;
+            self.ps.shade_low = r.low as Pixel;
+            self.ps.shade_high = r.high as Pixel;
         } else {
             // No range: shading steps through every color.
             self.ps.shade_low = 0;
-            self.ps.shade_high = (self.n_colors - 1) as u8;
+            self.ps.shade_high = (self.n_colors - 1) as Pixel;
         }
-        self.cyc_range = r.contains(self.ps.fg).then_some((r.low, r.high));
+        self.cyc_range = r.contains(self.ps.fg).then_some((r.low as Pixel, r.high as Pixel));
     }
 
     /// Steps the foreground color through its cycle range in Cycle mode
@@ -964,6 +1012,7 @@ impl Dp {
     /// (`LegalMode`).
     pub fn legal_mode(&self, i: usize) -> bool {
         !(self.pen != USER_BRUSH && (i == 0 || i == 2))
+            && !(self.rgb && rgb_unready(Cmd::Mode(i)))
     }
 
     /// Chooses a paint mode as the menu does (`SetModeMenu`).
@@ -997,6 +1046,7 @@ impl Dp {
         let fc = &self.font.choice;
         let font_flags = (fc.bold, fc.italic, fc.underline, fc.smooth, fc.kind == crate::fonts::Kind::Vector);
         let depth = self.fmt.depth;
+        let rgb = self.rgb;
         let flags = (
             self.mid_handle,
             self.disp_coords,
@@ -1048,6 +1098,8 @@ impl Dp {
                 item.enabled = font_flags.4;
             }
             Some(Cmd::Depth(d)) => item.checked = d == depth,
+            Some(Cmd::PicMode(m)) => item.checked = m == rgb,
+            Some(c) if rgb && rgb_unready(c) => item.enabled = false,
             Some(Cmd::PrefHandle) => item.checked = flags.0,
             Some(Cmd::PrefCoords) => item.checked = flags.1,
             Some(Cmd::PrefFastFeedback) => item.checked = flags.2,
@@ -1675,10 +1727,36 @@ impl Dp {
             fill: self.fill_type,
             low: self.ps.shade_low,
             high: self.ps.shade_high,
+            ramp: self.rgb.then(|| self.gradient_ramp()),
             brush: Some(brush),
             dir,
             seed: self.rng | 1,
         }
+    }
+
+    /// An RGB picture's gradient: 256 steps through the colors of the
+    /// range's slots, blended between them (DeluxePaint V's 24-bit
+    /// gradients need no colors in between in the palette).
+    fn gradient_ramp(&self) -> Vec<Pixel> {
+        let (a, b) = (self.ps.shade_low as usize, self.ps.shade_high as usize);
+        let (lo, hi) = (a.min(b).min(MAX_COLORS - 1), a.max(b).min(MAX_COLORS - 1));
+        let cols = &self.colors[lo..=hi];
+        if cols.len() == 1 {
+            return vec![cols[0]];
+        }
+        const STEPS: usize = 256;
+        (0..STEPS)
+            .map(|i| {
+                let t = i as f32 / (STEPS - 1) as f32 * (cols.len() - 1) as f32;
+                let j = (t.floor() as usize).min(cols.len() - 2);
+                let f = t - j as f32;
+                let mix = |s: u32| {
+                    let (p, q) = ((cols[j] >> s & 255) as f32, (cols[j + 1] >> s & 255) as f32);
+                    ((p + (q - p) * f).round() as u32) << s
+                };
+                mix(16) | mix(8) | mix(0)
+            })
+            .collect()
     }
 
     /// The brush Brush and Pattern fills use: the user's brush, or for
@@ -1710,7 +1788,7 @@ impl Dp {
             return false;
         };
         self.paint_pending(bm, self.clip(), pf);
-        draw::xor_line(bm, &self.clip(), self.n_colors, pf.from, pf.to);
+        draw::xor_line(bm, &self.clip(), self.xor_n(), pf.from, pf.to);
         true
     }
 
@@ -1850,10 +1928,10 @@ impl Dp {
             FormKind::Scale => {
                 let (w, h) = (f.number(0), f.number(1));
                 let smooth = f.choice(3) == 1;
-                let (pal, n) = (self.colors, self.n_colors);
+                let (pal, n, rgb) = (self.colors, self.n_colors, self.rgb);
                 self.resize_all(w, h, |bm, _, mask| {
                     if smooth && !mask {
-                        resize::scale_smooth(bm, w, h, &pal, n)
+                        resize::scale_smooth(bm, w, h, (!rgb).then_some(&pal[..n]))
                     } else {
                         resize::scale_sharp(bm, w, h)
                     }
@@ -1918,7 +1996,7 @@ impl Dp {
     pub fn make_stencil(&mut self, locked: [bool; 256]) {
         let mut mask = Bitmap::new(self.canvas.w, self.canvas.h, 0);
         for (m, &p) in mask.pixels.iter_mut().zip(&self.canvas.pixels) {
-            *m = locked[p as usize] as u8;
+            *m = locked.get(p as usize).copied().unwrap_or(false) as Pixel;
         }
         self.stencil = Some(Arc::new(mask));
         self.stencil_colors = Some(Box::new(locked));
@@ -1938,7 +2016,7 @@ impl Dp {
             self.make_stencil(c.map(|b| !b));
         } else if let Some(s) = self.stencil.as_mut() {
             for p in Arc::make_mut(s).pixels.iter_mut() {
-                *p = (*p == 0) as u8;
+                *p = (*p == 0) as Pixel;
             }
         }
     }
@@ -1966,7 +2044,7 @@ impl Dp {
         }
         let mut mask = Bitmap::new(f.w, f.h, 0);
         for ((m, &p), &q) in mask.pixels.iter_mut().zip(&self.canvas.pixels).zip(&f.pixels) {
-            *m = (p != q) as u8;
+            *m = (p != q) as Pixel;
         }
         self.stencil = Some(Arc::new(mask));
         self.stencil_colors = None;
@@ -1986,7 +2064,7 @@ impl Dp {
             for x in 0..b.w() {
                 let c = b.pict.get(x, y);
                 let (px, py) = (origin.0 + x, origin.1 + y);
-                let gone = locked.is_some_and(|l| l[c as usize])
+                let gone = locked.is_some_and(|l| l.get(c as usize).copied().unwrap_or(false))
                     || fixed.is_some_and(|f| f.in_bounds(px, py) && f.get(px, py) == c);
                 if gone {
                     b.pict.set(x, y, xpc);
@@ -3163,6 +3241,8 @@ impl Dp {
         let smooth = self.font.choice.smooth;
         let n = self.n_colors;
         let colors = self.colors;
+        let rgb = self.rgb;
+        let shown = |p: Pixel| if rgb { p & 0xffffff } else { colors[(p as usize).min(MAX_COLORS - 1)] };
         for py in box_.y..box_.bottom() {
             for px in box_.x..box_.right() {
                 let v = g.px[((py - y - g.top) * g.w + px - x - g.left) as usize];
@@ -3172,7 +3252,10 @@ impl Dp {
                 let i = (py * self.canvas.w + px) as usize;
                 let p = &mut self.canvas.pixels[i];
                 *p = match ink {
-                    crate::fonts::Ink::Index => v.min((n - 1) as u8),
+                    crate::fonts::Ink::Index => {
+                        let i = (v as Pixel).min((n - 1) as Pixel);
+                        if rgb { colors[i as usize] } else { i }
+                    }
                     crate::fonts::Ink::Coverage if !smooth => {
                         if v < 128 {
                             continue;
@@ -3183,12 +3266,13 @@ impl Dp {
                         if v > 247 {
                             fg
                         } else {
-                            let (a, b) = (colors[*p as usize], colors[fg as usize]);
+                            let (a, b) = (shown(*p), shown(fg));
                             let mix = |sh: u32| {
                                 let (ca, cb) = ((a >> sh) & 255, (b >> sh) & 255);
                                 ((ca * (255 - v as u32) + cb * v as u32 + 127) / 255) << sh
                             };
-                            dpaint_engine::palette::nearest(&colors, n, mix(16) | mix(8) | mix(0))
+                            let c = mix(16) | mix(8) | mix(0);
+                            if rgb { c } else { dpaint_engine::palette::nearest(&colors, n, c) as Pixel }
                         }
                     }
                 };
@@ -3652,7 +3736,12 @@ impl Dp {
     // ------------------------------------------------------------------
 
     pub fn command(&mut self, c: Cmd) {
+        if self.rgb && rgb_unready(c) {
+            return;
+        }
         match c {
+            Cmd::PicMode(true) => self.make_rgb(),
+            Cmd::PicMode(false) => self.guarded(After::Indexed),
             Cmd::New(i) => self.guarded(After::New(i)),
             Cmd::Undo => self.undo(),
             Cmd::Redo => self.redo(),
@@ -3872,8 +3961,9 @@ impl Dp {
             let mut cols = self.colors;
             cols[old_n..n].copy_from_slice(&d[old_n..n]);
             self.load_colors(&cols);
-        } else {
-            let mask = (n - 1) as u8;
+        } else if !self.rgb {
+            // (An RGB picture's pixels are colors: only the palette shrinks.)
+            let mask = (n - 1) as Pixel;
             let frames = self.anim.frames.iter_mut().flat_map(|f| f.pixels.iter_mut());
             for p in self.canvas.pixels.iter_mut().chain(self.undo.pixels.iter_mut()).chain(frames) {
                 *p &= mask;
@@ -3886,14 +3976,14 @@ impl Dp {
                 }
             }
             for r in self.ranges.iter_mut() {
-                r.low = r.low.min(mask);
-                r.high = r.high.min(mask);
+                r.low = r.low.min(mask as u8);
+                r.high = r.high.min(mask as u8);
             }
         }
         self.prev_colors = self.colors;
         let (fg, bg) = (self.ps.fg, self.ps.bg);
         self.cp_chg_col(fg);
-        self.cp_chg_bg(bg.min((n - 1) as u8));
+        self.cp_chg_bg(bg.min((n - 1) as Pixel));
         self.set_cyc_paint();
     }
 
@@ -3998,7 +4088,7 @@ impl Dp {
         self.resize_all(w, h, |bm, fill, _| resize::canvas_size(bm, w, h, 0, 0, fill));
     }
 
-    fn resize_all(&mut self, w: i32, h: i32, f: impl Fn(&Bitmap, u8, bool) -> Bitmap) {
+    fn resize_all(&mut self, w: i32, h: i32, f: impl Fn(&Bitmap, Pixel, bool) -> Bitmap) {
         self.abort_imode();
         self.checkpoint();
         let bg = self.ps.bg;
@@ -4033,7 +4123,7 @@ impl Dp {
     /// Makes the picture w by h, filled with c: the undo copy and spare
     /// page go, the symmetry center moves to the middle and the view
     /// re-centers.
-    fn resize_picture(&mut self, w: i32, h: i32, c: u8) {
+    fn resize_picture(&mut self, w: i32, h: i32, c: Pixel) {
         let (w, h) = (w.clamp(1, MAX_PIC), h.clamp(1, MAX_PIC));
         self.canvas = Bitmap::new(w, h, c);
         self.undo = Bitmap::new(w, h, c);
@@ -4061,7 +4151,7 @@ impl Dp {
             self.set_depth(depth);
         }
         self.prev_colors = self.colors;
-        let mask = (self.n_colors - 1) as u8;
+        let mask = (self.n_colors - 1) as Pixel;
         if self.n_frames() > 1 && bm.w == self.canvas.w && bm.h == self.canvas.h {
             // Into the current frame of the animation.
             self.undo_save();
@@ -4088,13 +4178,29 @@ impl Dp {
 
     /// Makes a loaded brush current.
     pub fn set_brush(&mut self, b: Brush, colors: &[Rgb]) {
-        let mask = (self.n_colors - 1) as u8;
         let mut b = b;
-        for p in b.pict.pixels.iter_mut() {
-            *p &= mask;
+        if self.rgb {
+            // In an RGB picture, its pixels become its colors.
+            let col = |p: Pixel| colors.get(p as usize).copied().unwrap_or(0);
+            let mask = b.mask.clone();
+            for p in b.pict.pixels.iter_mut() {
+                *p = col(*p);
+            }
+            b.xpcolor = col(b.xpcolor);
+            b.mask = mask;
+        } else {
+            let mask = (self.n_colors - 1) as Pixel;
+            for p in b.pict.pixels.iter_mut() {
+                *p &= mask;
+            }
+            b.xpcolor &= mask;
+            b.remask();
         }
-        b.xpcolor &= mask;
-        b.remask();
+        self.set_brush_pixels(b, colors);
+    }
+
+    /// Makes a brush current whose pixels are already the picture's kind.
+    pub fn set_brush_pixels(&mut self, b: Brush, colors: &[Rgb]) {
         self.brush = Some(b);
         self.anim.brush_on = false;
         self.clear_br_xform();
@@ -4106,6 +4212,21 @@ impl Dp {
         self.pen = USER_BRUSH;
         self.user_br();
     }
+}
+
+/// What has no meaning yet in an RGB picture: the commands and paint
+/// modes that work on palette indexes.
+pub fn rgb_unready(c: Cmd) -> bool {
+    matches!(
+        c,
+        Cmd::Mode(4 | 6)
+            | Cmd::Cycle
+            | Cmd::StencilMake
+            | Cmd::StencilRemake
+            | Cmd::FramePalette
+            | Cmd::FramePaletteInfo
+            | Cmd::Remap
+    )
 }
 
 fn draw_distance(dx: i32, dy: i32) -> i32 {

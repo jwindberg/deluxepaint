@@ -455,7 +455,7 @@ fn adjust_start(dp: &Dp, s: &CamSettings) -> Cam {
 }
 
 /// One frame: what the camera sees of the page.
-fn film(page: &Bitmap, cam: &Cam, w: i32, h: i32, wrap: bool, bg: u8) -> Bitmap {
+fn film(page: &Bitmap, cam: &Cam, w: i32, h: i32, wrap: bool, bg: dpaint_engine::Pixel) -> Bitmap {
     let (x0, y0, _, _) = cam.view(w, h);
     let s = cam.scale();
     let mut out = Bitmap::new(w, h, bg);
@@ -664,12 +664,12 @@ impl Dp {
             let cs = [r(x0, y0), r(x0 + vw, y0), r(x0 + vw, y0 + vh), r(x0, y0 + vh)];
             let clip = bm.bounds();
             for i in 0..4 {
-                draw::xor_line(bm, &clip, self.n_colors, cs[i], cs[(i + 1) % 4]);
+                draw::xor_line(bm, &clip, self.xor_n(), cs[i], cs[(i + 1) % 4]);
             }
             let (cx, cy) = r(c.x, c.y);
-            draw::xor_line(bm, &clip, self.n_colors, (cx - 5, cy), (cx + 5, cy));
-            draw::xor_line(bm, &clip, self.n_colors, (cx, cy - 5), (cx, cy - 1));
-            draw::xor_line(bm, &clip, self.n_colors, (cx, cy + 1), (cx, cy + 5));
+            draw::xor_line(bm, &clip, self.xor_n(), (cx - 5, cy), (cx + 5, cy));
+            draw::xor_line(bm, &clip, self.xor_n(), (cx, cy - 5), (cx, cy - 1));
+            draw::xor_line(bm, &clip, self.xor_n(), (cx, cy + 1), (cx, cy + 5));
         };
         match show {
             CamShow::Preview { cams, i, .. } => {

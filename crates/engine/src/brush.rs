@@ -3,7 +3,7 @@
 //! picture, and the transformations of the Brush menu.
 
 use crate::art;
-use crate::bitmap::{Bitmap, Rect};
+use crate::bitmap::{Bitmap, Pixel, Rect};
 use crate::geom;
 use crate::palette::{Rgb, color_distance};
 
@@ -38,7 +38,7 @@ pub struct Brush {
     pub xoffs: i32,
     pub yoffs: i32,
     /// The transparent color the mask was made from.
-    pub xpcolor: u8,
+    pub xpcolor: Pixel,
     /// Built-in pens have a mask but no picture of their own.
     pub is_pen: bool,
 }
@@ -124,7 +124,7 @@ impl Brush {
 
     /// Cuts a brush out of `src` (`ExtractBMOB`): pixels of the transparent
     /// color `xpc` are left out of the mask.
-    pub fn from_bitmap(src: &Bitmap, r: Rect, xpc: u8, xoffs: i32, yoffs: i32) -> Self {
+    pub fn from_bitmap(src: &Bitmap, r: Rect, xpc: Pixel, xoffs: i32, yoffs: i32) -> Self {
         let pict = src.extract(r, xpc);
         let mut b = Self {
             mask: Vec::new(),
@@ -141,7 +141,7 @@ impl Brush {
     /// A brush of the pixels the spans cover; everything else in their
     /// box is transparent (`xpc`). The handle is in the middle. None when
     /// the spans are empty.
-    pub fn from_spans(src: &Bitmap, spans: &[(i32, i32, i32)], xpc: u8) -> Option<Self> {
+    pub fn from_spans(src: &Bitmap, spans: &[(i32, i32, i32)], xpc: Pixel) -> Option<Self> {
         let b = crate::filltype::spans_bounds(spans)?.intersect(&src.bounds())?;
         let mut pict = Bitmap::new(b.w, b.h, xpc);
         for &(x, y, w) in spans {
@@ -158,7 +158,7 @@ impl Brush {
     }
 
     /// A brush from a picture with the given transparent color.
-    pub fn from_pict(pict: Bitmap, xpc: u8) -> Self {
+    pub fn from_pict(pict: Bitmap, xpc: Pixel) -> Self {
         let (xoffs, yoffs) = (pict.w / 2, pict.h / 2);
         let mut b = Self {
             mask: Vec::new(),
@@ -378,7 +378,7 @@ impl Brush {
 
     /// Every pixel of color `from` becomes `to`, and the mask is remade
     /// (`BrBgToFg`, with from = background and to = foreground).
-    pub fn map_color(&self, from: u8, to: u8) -> Self {
+    pub fn map_color(&self, from: Pixel, to: Pixel) -> Self {
         let mut out = self.clone();
         for p in out.pict.pixels.iter_mut() {
             if *p == from {
@@ -400,7 +400,7 @@ impl Brush {
         }
         let mut order: Vec<usize> = (0..256).filter(|&c| counts[c] > 0).collect();
         order.sort_by(|a, b| counts[*b].cmp(&counts[*a]));
-        let mut map = [0u8; 256];
+        let mut map = [0 as Pixel; 256];
         let mut used = vec![false; n_colors];
         for &c in &order {
             let col = old_pal.get(c).copied().unwrap_or(0);
@@ -410,7 +410,7 @@ impl Brush {
                 .min_by_key(|&i| color_distance(new_pal[i], col))
                 .unwrap_or(0);
             used[best] = true;
-            map[c] = best as u8;
+            map[c] = best as Pixel;
         }
         let mut out = self.clone();
         for p in out.pict.pixels.iter_mut() {

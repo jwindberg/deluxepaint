@@ -86,7 +86,7 @@ pub struct Mixer {
     drag: Option<Drag>,
     /// The foreground color last seen, to follow it when it changes
     /// elsewhere.
-    last_fg: u8,
+    last_fg: dpaint_engine::Pixel,
 }
 
 /// Buttons: label, place (relative), and what they do.
@@ -162,7 +162,7 @@ impl Mixer {
     fn new(dp: &Dp) -> Mixer {
         let x = (dp.sw() - W - 76).max(0);
         let y = MBAR_H + 16;
-        let cur = dp.ps.fg as usize;
+        let cur = dp.pixel_slot(dp.ps.fg).unwrap_or(0);
         Mixer {
             x,
             y,
@@ -212,6 +212,16 @@ impl Dp {
     }
 
     fn set_slot(&mut self, i: usize, c: Rgb) {
+        if self.rgb {
+            // Colors picked from the slot change with it.
+            let old = self.colors[i];
+            if self.ps.fg == old {
+                self.ps.fg = c;
+            }
+            if self.ps.bg == old {
+                self.ps.bg = c;
+            }
+        }
         self.set_color(i, c);
         if i >= self.n_colors {
             self.set_used[i] = true;
@@ -264,8 +274,15 @@ impl Dp {
         let Some(m) = self.mixer.as_mut() else { return };
         if m.last_fg != fg {
             m.last_fg = fg;
-            m.cur = fg as usize;
-            m.hsv = palette::rgb_to_hsv(colors[m.cur]);
+            let slot = if self.rgb {
+                colors[..self.n_colors].iter().position(|&c| c == fg)
+            } else {
+                Some(fg as usize)
+            };
+            if let Some(i) = slot {
+                m.cur = i;
+                m.hsv = palette::rgb_to_hsv(colors[m.cur]);
+            }
         }
     }
 
@@ -359,10 +376,13 @@ fn spread(dp: &mut Dp, from: usize, to: usize) {
 fn choose(dp: &mut Dp, m: &mut Mixer, id: usize, but: u8) {
     m.cur = id;
     m.hsv = palette::rgb_to_hsv(dp.slot(id));
-    let idx = if id < dp.n_colors {
-        id as u8
+    let idx = if dp.rgb {
+        // Any color paints as itself.
+        dp.slot(id)
+    } else if id < dp.n_colors {
+        id as dpaint_engine::Pixel
     } else {
-        palette::nearest(&dp.colors, dp.n_colors, dp.slot(id))
+        palette::nearest(&dp.colors, dp.n_colors, dp.slot(id)) as dpaint_engine::Pixel
     };
     if but == 2 {
         dp.cp_chg_bg(idx);
@@ -761,6 +781,8 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
     s.frame(grow(sample, 1, 1), BORDER);
     let what = if m.cur < dp.n_colors {
         format!("Color {}", m.cur)
+    } else if dp.slot_used(m.cur) && dp.rgb {
+        format!("Slot {}: spare", m.cur)
     } else if dp.slot_used(m.cur) {
         format!(
             "Slot {}: spare, paints as color {}",

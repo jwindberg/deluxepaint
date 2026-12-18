@@ -17,13 +17,12 @@ pub struct Page {
 impl Dp {
     /// File ▸ Print.
     pub fn print(&mut self) {
-        let colors = self.display_colors();
         let rgb = self
             .canvas
             .pixels
             .iter()
             .flat_map(|&p| {
-                let c = colors[p as usize];
+                let c = self.pixel_rgb(p);
                 [(c >> 16) as u8, (c >> 8) as u8, c as u8]
             })
             .collect();

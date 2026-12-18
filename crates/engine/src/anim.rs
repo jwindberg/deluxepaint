@@ -32,7 +32,7 @@ pub fn to_planes(bm: &Bitmap, depth: u8) -> Vec<Vec<u8>> {
     (0..depth)
         .map(|p| {
             let mut plane = vec![0u8; rb * bm.h as usize];
-            let bit = 1u8 << p;
+            let bit = 1u32 << p;
             for y in 0..bm.h {
                 for x in 0..bm.w {
                     if bm.pixels[(y * bm.w + x) as usize] & bit != 0 {
@@ -49,7 +49,7 @@ pub fn from_planes(planes: &[Vec<u8>], w: i32, h: i32) -> Bitmap {
     let rb = row_bytes(w);
     let mut bm = Bitmap::new(w, h, 0);
     for (p, plane) in planes.iter().enumerate() {
-        let bit = 1u8 << p;
+        let bit = 1u32 << p;
         for y in 0..h {
             for x in 0..w {
                 if plane[y as usize * rb + (x / 8) as usize] & (0x80 >> (x % 8)) != 0 {

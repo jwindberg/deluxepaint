@@ -823,7 +823,7 @@ fn wire(dp: &Dp, bm: &mut Bitmap, pose: &Pose) {
     let at = (at.0.round() as i32, at.1.round() as i32);
     let brush = dp.cur_brush();
     let clip = bm.bounds();
-    let n = dp.n_colors;
+    let n = dp.xor_n();
     let r = |p: (f32, f32)| (p.0.round() as i32, p.1.round() as i32);
     if let Some(c) = p.corners(brush, at) {
         for i in 0..4 {

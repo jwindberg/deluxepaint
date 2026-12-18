@@ -22,6 +22,11 @@ framebuffer.
 - The window buffer is u16: picture colors are 0–255 (24-bit palette, up to
   8 bitplanes), interface colors are 256 and up in `screen.rs`. Don't draw
   interface chrome in palette colors.
+- Pixels are `bitmap::Pixel` (u32): a palette index in an indexed
+  picture, 0xRRGGBB in an RGB one (`Dp::rgb`, `PaintState::rgb`,
+  `rgbmode.rs`). Never index a palette with a pixel without checking the
+  mode (`Dp::pixel_rgb`); RGB pictures reach the window through
+  `Screen::picture`. Indexed behaviour must stay pixel-identical.
 - Features from later versions follow the DeluxePaint V manual,
   `reference/DPaintV/manual.txt`. The CD's data files are copied beside it
   (`DPAINTV_MEDIA`: brushes, palettes, patterns, textures, moves;

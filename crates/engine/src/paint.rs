@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::bitmap::{Bitmap, Rect};
+use crate::bitmap::{Bitmap, Pixel, Rect};
 use crate::brush::Brush;
 use crate::palette::{self, Rgb};
 
@@ -86,25 +86,28 @@ impl PaintMode {
 #[derive(Clone, Debug)]
 pub struct PaintState {
     pub mode: PaintMode,
-    pub fg: u8,
+    pub fg: Pixel,
     /// The background color, which is also the transparent color.
-    pub bg: u8,
+    pub bg: Pixel,
     /// Painting with the right button: background color instead.
     pub erasing: bool,
     /// True while paint really goes into the picture; feedback only when
     /// false (Smear and Blend then act as Color).
     pub painting: bool,
     /// The shade range (cycle range 0): low..=high.
-    pub shade_low: u8,
-    pub shade_high: u8,
+    pub shade_low: Pixel,
+    pub shade_high: Pixel,
     pub n_colors: u16,
+    /// An RGB picture: pixels, `fg` and `bg` are colors (0xRRGGBB), not
+    /// palette indexes, and the modes that mix colors keep the mix.
+    pub rgb: bool,
     /// The first dab of a stroke (smear and blend need a previous one).
     pub first_down: bool,
     smear_save: Option<Bitmap>,
-    sm_last: u8,
+    sm_last: Pixel,
     /// The picture's colors, for the modes that mix them.
     palette: Vec<Rgb>,
-    nearest: RefCell<HashMap<Rgb, u8>>,
+    nearest: RefCell<HashMap<Rgb, Pixel>>,
     /// The spare page, for Rubthru.
     pub rub: Option<Arc<Bitmap>>,
     /// The Effect menu's settings.
@@ -148,7 +151,7 @@ impl Texture {
     /// read textures): value 0 takes no paint, the highest value all of it.
     pub fn from_indexes(bm: &Bitmap, depth: u8) -> Texture {
         let top = ((1u32 << depth.clamp(1, 8)) - 1).max(1);
-        let level = bm.pixels.iter().map(|&p| ((p as u32).min(top) * 255 / top) as u8).collect();
+        let level = bm.pixels.iter().map(|&p| (p.min(top) * 255 / top) as u8).collect();
         Texture { w: bm.w.max(1), h: bm.h.max(1), level }
     }
 
@@ -212,9 +215,10 @@ impl PaintState {
             bg: 0,
             erasing: false,
             painting: true,
-            shade_low: 20.min(n_colors.saturating_sub(1) as u8),
-            shade_high: (n_colors - 1) as u8,
+            shade_low: 20.min(n_colors.saturating_sub(1) as Pixel),
+            shade_high: (n_colors - 1) as Pixel,
             n_colors,
+            rgb: false,
             first_down: true,
             smear_save: None,
             sm_last: 0,
@@ -236,22 +240,28 @@ impl PaintState {
 
     /// The palette color nearest `c` (remembered, as a stroke asks for the
     /// same few colors many times).
-    fn nearest(&self, c: Rgb) -> u8 {
+    fn nearest(&self, c: Rgb) -> Pixel {
+        if self.rgb {
+            return c;
+        }
         if let Some(&i) = self.nearest.borrow().get(&c) {
             return i;
         }
-        let i = palette::nearest(&self.palette, self.palette.len(), c);
+        let i = palette::nearest(&self.palette, self.palette.len(), c) as Pixel;
         self.nearest.borrow_mut().insert(c, i);
         i
     }
 
-    fn rgb_of(&self, i: u8) -> Rgb {
+    fn rgb_of(&self, i: Pixel) -> Rgb {
+        if self.rgb {
+            return i & 0xffffff;
+        }
         self.palette.get(i as usize).copied().unwrap_or(0)
     }
 
     /// The palette color nearest the average of colors a and b (`Blend`,
     /// `Mix`).
-    fn mix(&self, a: u8, b: u8) -> u8 {
+    fn mix(&self, a: Pixel, b: Pixel) -> Pixel {
         if a == b {
             return a;
         }
@@ -262,7 +272,7 @@ impl PaintState {
 
     /// The smoothed color at (x, y) of `src` (a copy of the picture): a
     /// weighted average of the pixel (twice) and its eight neighbors.
-    fn smooth_at(&self, src: &Bitmap, x: i32, y: i32) -> u8 {
+    fn smooth_at(&self, src: &Bitmap, x: i32, y: i32) -> Pixel {
         let center = src.get(x, y);
         let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
         let mut all_same = true;
@@ -290,7 +300,7 @@ impl PaintState {
 
     /// The pixel a mode that reads the picture puts at (x, y); `src` is a
     /// copy of the picture from before this dab.
-    fn rework_pixel(&mut self, src: &Bitmap, x: i32, y: i32) -> Option<u8> {
+    fn rework_pixel(&mut self, src: &Bitmap, x: i32, y: i32) -> Option<Pixel> {
         match self.mode {
             PaintMode::Smooth => Some(self.smooth_at(src, x, y)),
             PaintMode::Mix => {
@@ -316,7 +326,7 @@ impl PaintState {
     /// the stencil protects pixels, erasing brings back a fixed background,
     /// and Process and Translucency blend the paint with the picture.
     #[inline]
-    pub fn put(&self, canvas: &mut Bitmap, x: i32, y: i32, c: u8) {
+    pub fn put(&self, canvas: &mut Bitmap, x: i32, y: i32, c: Pixel) {
         if !self.painting || !self.fx.any() {
             canvas.set(x, y, c);
             return;
@@ -345,7 +355,7 @@ impl PaintState {
         }
     }
 
-    fn put_rect(&self, canvas: &mut Bitmap, r: Rect, c: u8) {
+    fn put_rect(&self, canvas: &mut Bitmap, r: Rect, c: Pixel) {
         if !self.painting || !self.fx.any() {
             canvas.fill_rect(r, c);
             return;
@@ -364,12 +374,12 @@ impl PaintState {
 
     /// Paint color `c` landing on color `old`, through Process and then
     /// Translucency.
-    pub fn blend_paint(&self, old: u8, c: u8) -> u8 {
+    pub fn blend_paint(&self, old: Pixel, c: Pixel) -> Pixel {
         self.blend_textured(old, c, 255)
     }
 
     /// As `blend_paint`, the paint thinned to `level` / 255 by a texture.
-    pub fn blend_textured(&self, old: u8, c: u8, level: u8) -> u8 {
+    pub fn blend_textured(&self, old: Pixel, c: Pixel, level: u8) -> Pixel {
         let (o, mut n) = (self.rgb_of(old), self.rgb_of(c));
         if let Some(p) = self.fx.process {
             let (ho, hn) = (palette::rgb_to_hsv(o), palette::rgb_to_hsv(n));
@@ -483,12 +493,12 @@ impl PaintState {
         self.smear_save = None;
     }
 
-    fn complement(&self, c: u8) -> u8 {
-        c ^ ((self.n_colors - 1) as u8)
+    fn complement(&self, c: Pixel) -> Pixel {
+        if self.rgb { c ^ 0xffffff } else { c ^ ((self.n_colors - 1) as Pixel) }
     }
 
     /// The color solid drawing uses: background when erasing.
-    pub fn solid_color(&self) -> u8 {
+    pub fn solid_color(&self) -> Pixel {
         if self.erasing { self.bg } else { self.fg }
     }
 
@@ -553,7 +563,7 @@ impl PaintState {
 
     /// `rework_pixel` on a copy `src` of the picture whose corner is at
     /// (ox, oy).
-    fn rework_at(&mut self, src: &Bitmap, ox: i32, oy: i32, x: i32, y: i32) -> Option<u8> {
+    fn rework_at(&mut self, src: &Bitmap, ox: i32, oy: i32, x: i32, y: i32) -> Option<Pixel> {
         match self.mode {
             PaintMode::Rubthru => self.rework_pixel(src, x, y),
             _ => self.rework_pixel(src, x - ox, y - oy),

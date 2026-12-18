@@ -260,6 +260,31 @@ impl Screen {
         }
     }
 
+    /// `magnify` for an RGB bitmap (pixels 0xRRGGBB), as a true-color
+    /// image.
+    #[allow(clippy::too_many_arguments)]
+    pub fn magnify_rgb(
+        &mut self,
+        src: &Bitmap,
+        sx: i32,
+        sy: i32,
+        dst: Rect,
+        mx: i32,
+        my: i32,
+        outside: u16,
+    ) {
+        let out = ui_rgb(outside);
+        let mut px = Vec::with_capacity((dst.w.max(0) * dst.h.max(0)) as usize);
+        for y in 0..dst.h {
+            let py = sy + y.div_euclid(my);
+            for x in 0..dst.w {
+                let pxx = sx + x.div_euclid(mx);
+                px.push(if src.in_bounds(pxx, py) { src.get(pxx, py) & 0xffffff } else { out });
+            }
+        }
+        self.picture(dst, px);
+    }
+
     /// Shows the buffer: `buf` is `pw` x `ph` physical pixels, `scale` to
     /// a logical one, the palette giving the picture's colors.
     pub fn present(
@@ -351,4 +376,9 @@ impl Screen {
 /// An interface color as SVG wants it.
 pub fn hex(c: u16) -> String {
     format!("#{:06x}", UI_RGB[(c as usize).saturating_sub(MAX_COLORS).min(UI_RGB.len() - 1)])
+}
+
+/// The color of interface color `c` (256 and up).
+pub fn ui_rgb(c: u16) -> u32 {
+    UI_RGB.get((c as usize).wrapping_sub(MAX_COLORS)).copied().unwrap_or(0)
 }

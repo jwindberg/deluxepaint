@@ -32,6 +32,7 @@ mod print;
 mod macos;
 mod icon;
 mod render;
+mod rgbmode;
 mod requesters;
 mod screen;
 mod snapshot;

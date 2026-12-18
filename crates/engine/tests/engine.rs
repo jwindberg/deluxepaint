@@ -134,7 +134,7 @@ fn stretch_doubles_and_halves() {
 fn rotate_by_zero_keeps_the_brush() {
     let mut bm = Bitmap::new(4, 3, 0);
     for (i, p) in bm.pixels.iter_mut().enumerate() {
-        *p = i as u8 + 1;
+        *p = i as u32 + 1;
     }
     let b = Brush::from_pict(bm, 0);
     let r = b.rotate(0.0, 1.0);
@@ -295,7 +295,7 @@ fn byterun1_round_trips() {
 fn ilbm_round_trips() {
     let mut bm = Bitmap::new(37, 5, 0);
     for (i, p) in bm.pixels.iter_mut().enumerate() {
-        *p = ((i * 7) % 32) as u8;
+        *p = ((i * 7) % 32) as u32;
     }
     let ilbm = Ilbm {
         bitmap: bm.clone(),
@@ -323,7 +323,7 @@ fn ilbm_round_trips() {
 fn ilbm_keeps_256_colors_in_24_bits() {
     let mut bm = Bitmap::new(16, 16, 0);
     for (i, p) in bm.pixels.iter_mut().enumerate() {
-        *p = i as u8;
+        *p = i as u32;
     }
     let colors = palette::default_palette(8).to_vec();
     let ilbm = Ilbm {
@@ -384,6 +384,7 @@ fn range_fill(g: Gradient, dither: Dither, dir: Option<((i32, i32), (i32, i32))>
         },
         low: 10,
         high: 13,
+        ramp: None,
         brush: None,
         dir,
         seed: 1,
@@ -448,7 +449,7 @@ fn dithered_gradients_stay_in_range_and_in_shape() {
             }
         }
         // Dithering mixes two colors in a column between bands.
-        let mixed: std::collections::HashSet<u8> = (4..36).map(|y| bm.get(9, y)).collect();
+        let mixed: std::collections::HashSet<u32> = (4..36).map(|y| bm.get(9, y)).collect();
         assert!(mixed.len() >= 2, "{d:?}");
     }
 }
@@ -466,6 +467,7 @@ fn pattern_fill_tiles_the_brush() {
         },
         low: 1,
         high: 1,
+        ramp: None,
         brush: Some(&br),
         dir: None,
         seed: 1,
@@ -656,7 +658,7 @@ fn antialias_softens_the_outside_edge() {
 fn numbered_brush(w: i32, h: i32) -> Brush {
     let mut pict = Bitmap::new(w, h, 0);
     for (i, p) in pict.pixels.iter_mut().enumerate() {
-        *p = 1 + i as u8;
+        *p = 1 + i as u32;
     }
     let mut b = Brush::from_pict(pict, 0);
     b.xoffs = 0;
@@ -683,9 +685,9 @@ fn perspective_z_quarter_turn_rotates() {
     // A quarter turn about the handle (its top-left corner): 2 wide, 4
     // tall, every color still there.
     assert_eq!((r.w(), r.h()), (2, 4));
-    let mut got: Vec<u8> = r.pict.pixels.clone();
+    let mut got: Vec<u32> = r.pict.pixels.clone();
     got.sort();
-    assert_eq!(got, (1..=8).collect::<Vec<u8>>());
+    assert_eq!(got, (1..=8).collect::<Vec<u32>>());
 }
 
 #[test]
@@ -712,8 +714,8 @@ fn canvas_size_crops_and_extends_around_an_anchor() {
     use dpaint_engine::resize::{anchor_offset, canvas_size};
     let mut bm = Bitmap::new(4, 2, 0);
     for x in 0..4 {
-        bm.set(x, 0, x as u8 + 1);
-        bm.set(x, 1, x as u8 + 5);
+        bm.set(x, 0, x as u32 + 1);
+        bm.set(x, 1, x as u32 + 5);
     }
     // Wider by 2, centered: one column of fill on each side.
     let ox = anchor_offset(4, 6, 1);
@@ -744,11 +746,11 @@ fn smooth_scaling_blends_to_palette_colors() {
     // Black and white columns, halved to one pixel: a middle gray.
     let mut bm = Bitmap::new(2, 1, 0);
     bm.pixels = vec![0, 1];
-    let out = scale_smooth(&bm, 1, 1, &pal, pal.len());
+    let out = scale_smooth(&bm, 1, 1, Some(&pal));
     let v = pal[out.pixels[0] as usize] & 255;
     assert!((119..=136).contains(&v), "got gray {v}");
     // Grown, the edge between them gets in-between grays.
-    let out = scale_smooth(&bm, 8, 1, &pal, pal.len());
+    let out = scale_smooth(&bm, 8, 1, Some(&pal));
     let vals: Vec<u32> = out.pixels.iter().map(|&c| pal[c as usize] & 255).collect();
     assert_eq!(vals[0], 0);
     assert_eq!(vals[7], 255);
@@ -769,10 +771,10 @@ fn anim_round_trips_through_method_5_deltas() {
             seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
             let x = (seed >> 8) as i32 % w;
             let y = (seed >> 16) as i32 % h;
-            base.set(x, y, ((seed >> 4) & 31) as u8);
+            base.set(x, y, (seed >> 4) & 31);
             if i % 10 == 0 {
                 for xx in 0..w {
-                    base.set(xx, (f * 3) % h, f as u8 + 1);
+                    base.set(xx, (f * 3) % h, f as u32 + 1);
                 }
             }
         }
@@ -1076,7 +1078,7 @@ mod pc_formats {
     use dpaint_engine::pcx::{self, Pcx};
 
     fn picture() -> (Bitmap, Vec<u32>) {
-        let pixels: Vec<u8> = (0..7 * 5).map(|i| (i * 37 % 256) as u8).collect();
+        let pixels: Vec<u32> = (0..7 * 5).map(|i| (i * 37 % 256) as u32).collect();
         let colors = (0..256u32).map(|i| (i * 0x010203) & 0xffffff).collect();
         (Bitmap { w: 7, h: 5, pixels }, colors)
     }
@@ -1193,7 +1195,7 @@ mod morph {
     use dpaint_engine::palette::default_palette;
 
     /// A w × h brush of colour c with a transparent (0) border of `pad`.
-    fn block(w: i32, h: i32, pad: i32, c: u8) -> Brush {
+    fn block(w: i32, h: i32, pad: i32, c: u32) -> Brush {
         let mut b = Bitmap::new(w, h, 0);
         for y in pad..h - pad {
             for x in pad..w - pad {
@@ -1207,12 +1209,83 @@ mod morph {
     fn the_ends_are_the_two_brushes() {
         let pal = default_palette(5);
         let (a, b) = (block(20, 10, 2, 1), block(30, 30, 0, 4));
-        let cels = morph(&a, &b, &pal, 32, 6);
+        let cels = morph(&a, &b, Some(&pal[..32]), 6);
         assert_eq!(cels.len(), 6);
         assert_eq!(cels[0].pict.pixels, a.pict.pixels);
         assert_eq!(cels[5].pict.pixels, b.pict.pixels);
         // In between, the size grows and the colour moves away from 1.
         assert!(cels[2].w() > 20 && cels[2].w() < 30);
         assert!(cels.iter().all(|c| c.mask.iter().any(|&m| m)));
+    }
+}
+
+mod rgb {
+    use dpaint_engine::iff::{self, Ilbm};
+    use dpaint_engine::quantize::OPAQUE_BIT;
+    use dpaint_engine::{Bitmap, PaintState};
+
+    /// More colors than a palette holds: a w × h gradient.
+    fn picture(w: i32, h: i32) -> Bitmap {
+        let pixels = (0..(w * h) as u32).map(|i| i.wrapping_mul(2654435761) & 0xffffff).collect();
+        Bitmap { w, h, pixels }
+    }
+
+    fn deep(bitmap: Bitmap, masking: u8) -> Ilbm {
+        Ilbm {
+            bitmap,
+            depth: 24,
+            colors: vec![0, 0xffffff],
+            ranges: Vec::new(),
+            masking,
+            transparent: 0,
+            x_aspect: 1,
+            y_aspect: 1,
+            page_w: 320,
+            page_h: 200,
+            camg: None,
+        }
+    }
+
+    #[test]
+    fn a_24_bit_ilbm_keeps_every_color() {
+        let bm = picture(37, 11);
+        let data = iff::write_ilbm(&deep(bm.clone(), iff::MSK_NONE));
+        let (indexed, full) = iff::read_ilbm_full(&data, false).unwrap();
+        assert_eq!(full.unwrap(), bm.pixels);
+        assert!(indexed.colors.len() <= 256);
+    }
+
+    #[test]
+    fn a_24_bit_brush_keeps_its_mask() {
+        let mut bm = picture(20, 6);
+        // The left half opaque.
+        for (i, p) in bm.pixels.iter_mut().enumerate() {
+            if i % 20 < 10 {
+                *p |= OPAQUE_BIT;
+            }
+        }
+        let data = iff::write_ilbm(&deep(bm.clone(), iff::MSK_HAS_MASK));
+        let (indexed, full) = iff::read_ilbm_full(&data, false).unwrap();
+        let full = full.unwrap();
+        assert_eq!(indexed.masking, iff::MSK_HAS_TRANSPARENT_COLOR);
+        let t = indexed.transparent as u32;
+        for (i, (&p, &q)) in indexed.bitmap.pixels.iter().zip(&full).enumerate() {
+            assert_eq!(p != t, i % 20 < 10, "pixel {i}");
+            assert_eq!(q, bm.pixels[i] & 0xffffff);
+        }
+    }
+
+    #[test]
+    fn rgb_paint_keeps_the_mix() {
+        let mut ps = PaintState::new(32);
+        ps.rgb = true;
+        ps.fx.translucency = 50;
+        let mut bm = Bitmap::new(1, 1, 0x000000);
+        ps.put(&mut bm, 0, 0, 0xc8641e);
+        // Half of each channel: nowhere near a palette color.
+        let c = bm.get(0, 0);
+        for (s, want) in [(16, 100), (8, 50), (0, 15)] {
+            assert!(((c >> s & 255) as i32 - want).abs() <= 1, "{c:06x}");
+        }
     }
 }

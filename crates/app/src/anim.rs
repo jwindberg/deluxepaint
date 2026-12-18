@@ -612,7 +612,7 @@ impl Dp {
         let (Some(from), Some(to)) = (self.brush.clone(), self.spare_brush.clone()) else {
             return;
         };
-        let cels = dpaint_engine::morph::morph(&from, &to, &self.colors, self.n_colors, cels);
+        let cels = dpaint_engine::morph::morph(&from, &to, (!self.rgb).then_some(&self.colors[..self.n_colors]), cels);
         self.set_anim_brush(cels);
     }
 
@@ -965,7 +965,7 @@ impl Dp {
     }
 
     /// Every frame back on one palette, the one in use.
-    fn one_palette(&mut self) {
+    pub fn one_palette(&mut self) {
         self.anim.palettes = vec![self.colors];
         self.anim.frame_pal = vec![0; self.anim.frames.len()];
     }

@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use dpaint_engine::anim;
+use dpaint_engine::Pixel;
 use dpaint_engine::cycle;
 use dpaint_engine::iff::{self, Ilbm};
 use dpaint_engine::palette;
@@ -118,6 +119,9 @@ pub struct Opened {
     pub ilbm: Ilbm,
     pub more: Vec<Bitmap>,
     pub delay_ms: u32,
+    /// A picture of more than 256 colors (true-color, HAM, 24-bit): its
+    /// frames in true color. `ilbm` and `more` hold the best 256.
+    pub full: Option<Vec<Bitmap>>,
 }
 
 /// Reads a picture file: IFF ILBM, PNG, GIF, JPEG or BMP, in its own
@@ -125,11 +129,15 @@ pub struct Opened {
 pub fn read_picture(path: &Path, dither: bool) -> Result<Opened, String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     if data.starts_with(b"FORM") {
-        let ilbm = iff::read_ilbm_with(&data, dither).map_err(|e| e.to_string())?;
-        return Ok(Opened { ilbm, more: Vec::new(), delay_ms: 0 });
+        let (ilbm, full) = iff::read_ilbm_full(&data, dither).map_err(|e| e.to_string())?;
+        let full = full.map(|px| {
+            vec![Bitmap { w: ilbm.bitmap.w, h: ilbm.bitmap.h, pixels: px }]
+        });
+        return Ok(Opened { ilbm, more: Vec::new(), delay_ms: 0, full });
     }
     let p = formats::read(&data, dither)?;
     let delay_ms = p.delays.get(1).or(p.delays.first()).copied().unwrap_or(0);
+    let full = p.full;
     let mut frames = p.frames.into_iter();
     let first = frames.next().ok_or("no picture")?;
     let ilbm = Ilbm {
@@ -145,20 +153,34 @@ pub fn read_picture(path: &Path, dither: bool) -> Result<Opened, String> {
         page_h: p.h as i16,
         camg: None,
     };
-    Ok(Opened { ilbm, more: frames.collect(), delay_ms })
+    Ok(Opened { ilbm, more: frames.collect(), delay_ms, full })
 }
 
 /// The picture in a format.
 fn encode_picture(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
     let colors = &dp.colors[..dp.n_colors];
-    if !matches!(fmt, Format::Iff | Format::Pbm) {
+    if dp.rgb && fmt != Format::Iff {
+        if fmt != Format::Pbm {
+            return formats::write_rgb(fmt, &dp.canvas, dp.dither);
+        }
+    } else if !matches!(fmt, Format::Iff | Format::Pbm) {
         return formats::write(fmt, &dp.canvas, colors, None);
     }
+    // An RGB picture: a 24-bit ILBM (DeluxePaint V's), its palette in the
+    // CMAP; as PBM, the best 256 colors.
+    let (bitmap, colors, depth) = match (dp.rgb, fmt) {
+        (true, Format::Iff) => (dp.canvas.clone(), colors.to_vec(), 24),
+        (true, _) => {
+            let (q, pal) = formats::quantized(&dp.canvas, dp.dither);
+            (q, pal, 8)
+        }
+        _ => (dp.canvas.clone(), colors.to_vec(), dp.fmt.depth as u8),
+    };
     let (xa, ya, camg) = aspect(dp);
     let ilbm = Ilbm {
-        bitmap: dp.canvas.clone(),
-        depth: dp.fmt.depth as u8,
-        colors: colors.to_vec(),
+        bitmap,
+        depth,
+        colors,
         ranges: dp.ranges.to_vec(),
         masking: iff::MSK_NONE,
         transparent: dp.ps.bg as u16,
@@ -174,6 +196,9 @@ fn encode_picture(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
 /// The animation in a format: an IFF ANIM or an animated GIF.
 fn encode_anim(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
     let frames: Vec<&Bitmap> = (0..dp.n_frames()).map(|i| dp.frame(i)).collect();
+    if dp.rgb {
+        return encode_rgb_anim(dp, fmt, &frames);
+    }
     match fmt {
         Format::Gif => formats::write_gif(&frames, &dp.colors[..dp.n_colors], 1000 / dp.anim.fps.max(1), None),
         Format::Png => formats::write_apng(&frames, &dp.colors[..dp.n_colors], 1000 / dp.anim.fps.max(1)),
@@ -184,6 +209,37 @@ fn encode_anim(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
             let jiffies = (60 / dp.anim.fps.max(1)).max(1);
             let pals = dp.multi_palette().then(|| dp.frame_palettes());
             Ok(anim::write_anim_palettes(&first, &frames, jiffies, pals.as_deref()))
+        }
+        _ => Err("animations save as IFF ANIM, GIF or APNG".into()),
+    }
+}
+
+/// An RGB animation: an APNG in full color; a GIF or IFF ANIM in the
+/// best 256 colors for all its frames.
+fn encode_rgb_anim(dp: &Dp, fmt: Format, frames: &[&Bitmap]) -> Result<Vec<u8>, String> {
+    let delay = 1000 / dp.anim.fps.max(1);
+    if fmt == Format::Png {
+        return formats::write_apng_rgb(frames, delay);
+    }
+    let (w, h) = (dp.canvas.w, dp.canvas.h);
+    let px: Vec<Vec<u32>> = frames
+        .iter()
+        .map(|f| f.pixels.iter().map(|&p| p | quantize::OPAQUE_BIT).collect())
+        .collect();
+    let (pal, out, _) = quantize::frames_indexed(&px, w as usize, h as usize, None, dp.dither);
+    let q: Vec<Bitmap> = out
+        .into_iter()
+        .map(|p| Bitmap { w, h, pixels: p.into_iter().map(Pixel::from).collect() })
+        .collect();
+    match fmt {
+        Format::Gif => formats::write_gif(&q.iter().collect::<Vec<_>>(), &pal, delay, None),
+        Format::Iff => {
+            let mut first = anim_header(dp, w, h, iff::MSK_NONE, 0);
+            first.depth = quantize::depth_for(pal.len()) as u8;
+            first.colors = pal;
+            first.ranges = Vec::new();
+            let jiffies = (60 / dp.anim.fps.max(1)).max(1);
+            Ok(anim::write_anim_palettes(&first, &q, jiffies, None))
         }
         _ => Err("animations save as IFF ANIM, GIF or APNG".into()),
     }
@@ -200,6 +256,15 @@ pub struct PendingSave {
 /// What a save in a format other than IFF drops, worth a warning.
 fn losses(dp: &Dp, fmt: Format, anim: bool) -> Vec<&'static str> {
     let mut v = Vec::new();
+    if dp.rgb {
+        if matches!(fmt, Format::Gif | Format::Pcx | Format::Pbm) || (anim && fmt == Format::Iff) {
+            v.push("full color: the format holds 256 colors, so it gets the best 256");
+        }
+        if fmt == Format::Jpeg {
+            v.push("exact colors: JPEG approximates them");
+        }
+        return v;
+    }
     if matches!(fmt, Format::Iff | Format::Pbm) {
         return v;
     }
@@ -279,11 +344,19 @@ fn write_doc(dp: &mut Dp, path: &Path, anim: bool, then: Option<After>) {
     }
 }
 
+/// Saves the brush as Save Brush As would (the snapshot tool).
+pub fn save_brush_to(dp: &mut Dp, path: &Path) {
+    save_brush(dp, path);
+}
+
 fn save_brush(dp: &mut Dp, path: &Path) {
     let Some(b) = dp.brush.clone() else { return };
     let fmt = Format::of(path).unwrap_or(Format::Iff);
+    if dp.rgb {
+        return save_rgb_brush(dp, &b, fmt, path);
+    }
     if !matches!(fmt, Format::Iff | Format::Pbm) {
-        let clear = matches!(fmt, Format::Png | Format::Gif | Format::Webp).then_some(b.xpcolor);
+        let clear = matches!(fmt, Format::Png | Format::Gif | Format::Webp).then_some(b.xpcolor as u8);
         match formats::write(fmt, &b.pict, &dp.colors[..dp.n_colors], clear)
             .and_then(|d| std::fs::write(path, d).map_err(|e| e.to_string()))
         {
@@ -312,11 +385,89 @@ fn save_brush(dp: &mut Dp, path: &Path) {
     }
 }
 
+/// An RGB picture's brush: a 24-bit ILBM with a mask plane, or a PNG or
+/// WebP with alpha; other formats get the best 256 colors.
+fn save_rgb_brush(dp: &mut Dp, b: &Brush, fmt: Format, path: &Path) {
+    // Opaque pixels marked in the top byte, as the IFF writer wants.
+    let mut marked = b.pict.clone();
+    for (p, &m) in marked.pixels.iter_mut().zip(&b.mask) {
+        *p = (*p & 0xffffff) | if m { quantize::OPAQUE_BIT } else { 0 };
+    }
+    let data = match fmt {
+        Format::Iff => {
+            let (xa, ya, camg) = aspect(dp);
+            Ok(iff::write_ilbm(&Ilbm {
+                bitmap: marked,
+                depth: 24,
+                colors: dp.colors[..dp.n_colors].to_vec(),
+                ranges: Vec::new(),
+                masking: iff::MSK_HAS_MASK,
+                transparent: 0,
+                x_aspect: xa,
+                y_aspect: ya,
+                page_w: dp.canvas.w as i16,
+                page_h: dp.canvas.h as i16,
+                camg,
+            }))
+        }
+        Format::Png | Format::Webp => formats::write_rgba(fmt, &marked),
+        _ => {
+            let px: Vec<u32> = marked.pixels.clone();
+            let (pal, out, clear) =
+                quantize::frames_indexed(&[px], b.w() as usize, b.h() as usize, None, dp.dither);
+            let pixels = out.into_iter().next().unwrap_or_default().into_iter().map(Pixel::from).collect();
+            let q = Bitmap { w: b.w(), h: b.h(), pixels };
+            if fmt == Format::Pbm {
+                let (xa, ya, camg) = aspect(dp);
+                Ok(iff::write_pbm(&Ilbm {
+                    bitmap: q,
+                    depth: 8,
+                    colors: pal,
+                    ranges: Vec::new(),
+                    masking: if clear.is_some() { iff::MSK_HAS_TRANSPARENT_COLOR } else { iff::MSK_NONE },
+                    transparent: clear.unwrap_or(0) as u16,
+                    x_aspect: xa,
+                    y_aspect: ya,
+                    page_w: dp.canvas.w as i16,
+                    page_h: dp.canvas.h as i16,
+                    camg,
+                }))
+            } else {
+                formats::write(fmt, &q, &pal, clear.filter(|_| fmt == Format::Gif))
+            }
+        }
+    };
+    match data.and_then(|d| std::fs::write(path, d).map_err(|e| e.to_string())) {
+        Ok(()) => dp.brush_path = Some(path.to_path_buf()),
+        Err(_) => dp.message(" Couldn't Save to file:", &file_name(path)),
+    }
+}
+
 pub fn load_brush(dp: &mut Dp, p: &Path) {
     match read_picture(p, dp.dither) {
+        Ok(Opened { ilbm, full: Some(full), .. }) if dp.rgb => {
+            // A full-color brush into an RGB picture: its own colors, clear
+            // where the palette version has its transparent color.
+            // Clear pixels hold the background color, as a brush picked
+            // up does.
+            let Some(mut pict) = full.into_iter().next() else { return };
+            let clear = (ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR).then_some(ilbm.transparent as Pixel);
+            let mask: Vec<bool> = ilbm.bitmap.pixels.iter().map(|&p| Some(p) != clear).collect();
+            let bg = dp.ps.bg;
+            for (p, &m) in pict.pixels.iter_mut().zip(&mask) {
+                if !m {
+                    *p = bg;
+                }
+            }
+            let mut b = Brush::from_pict(pict, bg);
+            b.mask = mask;
+            let colors = dp.colors;
+            dp.set_brush_pixels(b, &colors);
+            dp.brush_path = Some(p.to_path_buf());
+        }
         Ok(Opened { ilbm, .. }) => {
             let xpc = if ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR {
-                ilbm.transparent as u8
+                ilbm.transparent as Pixel
             } else {
                 dp.ps.bg
             };
@@ -445,7 +596,7 @@ pub fn load_anim(dp: &mut Dp, path: &Path) {
         Ok(a) => {
             let f = &a.first;
             dp.set_picture(&a.frames[0], &f.colors, &f.ranges, f.depth as u32);
-            let mask = (dp.n_colors - 1) as u8;
+            let mask = (dp.n_colors - 1) as Pixel;
             let frames: Vec<Bitmap> = a
                 .frames
                 .into_iter()
@@ -457,6 +608,7 @@ pub fn load_anim(dp: &mut Dp, path: &Path) {
                 })
                 .collect();
             dp.set_frames(frames);
+            dp.take_indexed();
             dp.set_frame_palettes(&a.cmaps);
             // The rate the file gives, in jiffies (1/60 s) a frame.
             if let Some(&j) = a.jiffies.get(1).or(a.jiffies.first())
@@ -493,11 +645,11 @@ pub fn load_anim_brush(dp: &mut Dp, path: &Path) {
         },
     };
     let xpc = if a.first.masking == iff::MSK_HAS_TRANSPARENT_COLOR {
-        a.first.transparent as u8
+        a.first.transparent as Pixel
     } else {
         0
     };
-    let mask = (dp.n_colors - 1) as u8;
+    let mask = (dp.n_colors - 1) as Pixel;
     let cels = a
         .frames
         .into_iter()
@@ -546,18 +698,30 @@ fn save_anim_brush(dp: &mut Dp, path: &Path) {
 /// spare page (for Camera Move), its colors matched to the palette.
 pub fn load_spare(dp: &mut Dp, path: &Path) {
     match read_picture(path, dp.dither) {
-        Ok(Opened { ilbm, .. }) => {
+        Ok(Opened { ilbm, full, .. }) => {
+            if dp.rgb {
+                // In true color: as it is, or its pixels' colors.
+                let bm = full.and_then(|f| f.into_iter().next()).unwrap_or_else(|| {
+                    let mut bm = ilbm.bitmap;
+                    for p in bm.pixels.iter_mut() {
+                        *p = ilbm.colors.get(*p as usize).copied().unwrap_or(0);
+                    }
+                    bm
+                });
+                dp.set_spare(bm);
+                return;
+            }
             let mut bm = ilbm.bitmap;
             let pal = &dp.colors[..dp.n_colors];
             // Its own colors, each to the nearest of ours.
-            let map: Vec<u8> = (0..256)
+            let map: Vec<Pixel> = (0..256)
                 .map(|i| match ilbm.colors.get(i) {
-                    Some(&c) => palette::nearest(pal, dp.n_colors, c),
-                    None => (i % dp.n_colors) as u8,
+                    Some(&c) => palette::nearest(pal, dp.n_colors, c) as Pixel,
+                    None => (i % dp.n_colors) as Pixel,
                 })
                 .collect();
             for p in bm.pixels.iter_mut() {
-                *p = map[*p as usize];
+                *p = map.get(*p as usize).copied().unwrap_or(0);
             }
             dp.set_spare(bm);
         }
@@ -568,10 +732,18 @@ pub fn load_spare(dp: &mut Dp, path: &Path) {
 /// Opens a picture: from the command line or the Load dialog.
 pub fn load_picture(dp: &mut Dp, path: &Path) {
     match read_picture(path, dp.dither) {
-        Ok(Opened { ilbm, more, delay_ms }) => {
+        Ok(Opened { ilbm, more, delay_ms, full }) => {
+            let into_frame = dp.n_frames() > 1 && more.is_empty();
             dp.set_picture(&ilbm.bitmap, &ilbm.colors, &ilbm.ranges, ilbm.depth as u32);
             dp.note_recent(path);
+            // The picture's own kind: RGB if it has more than 256 colors.
+            // Into a frame, it takes the animation's.
             if more.is_empty() {
+                match full {
+                    Some(f) => dp.take_full_color(f),
+                    None if into_frame && dp.rgb => dp.frame_to_rgb(),
+                    None => dp.take_indexed(),
+                }
                 dp.pic_path = Some(path.to_path_buf());
                 // Into a frame of an animation, it is a change to the animation.
                 if dp.n_frames() == 1 {
@@ -583,6 +755,10 @@ pub fn load_picture(dp: &mut Dp, path: &Path) {
             let mut frames = vec![ilbm.bitmap];
             frames.extend(more);
             dp.set_frames(frames);
+            match full {
+                Some(f) => dp.take_full_color(f),
+                None => dp.take_indexed(),
+            }
             if let Some(fps) = 1000u32.checked_div(delay_ms) {
                 dp.anim.fps = fps.clamp(1, 60);
             }
@@ -860,7 +1036,7 @@ pub fn load_pattern(dp: &mut Dp, path: &Path) {
     let Ok(Opened { ilbm, .. }) = read_picture(path, dp.dither) else {
         return dp.message(" Couldn't Open file:", &file_name(path));
     };
-    let xpc = if ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR { ilbm.transparent as u8 } else { dp.ps.bg };
+    let xpc = if ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR { ilbm.transparent as Pixel } else { dp.ps.bg };
     // The Fill Type dialog's choices so far stand, with Pattern chosen.
     if let Some(crate::requesters::Requester::Fill(f)) = &mut dp.requester {
         f.set_style(dpaint_engine::filltype::FillStyle::Pattern);
@@ -868,7 +1044,7 @@ pub fn load_pattern(dp: &mut Dp, path: &Path) {
     crate::requesters::apply_open_fill(dp);
     dp.fill_type.style = dpaint_engine::filltype::FillStyle::Pattern;
     // Like a loaded brush, its colours limited to the picture's.
-    let mask = (dp.n_colors - 1) as u8;
+    let mask = (dp.n_colors - 1) as Pixel;
     let mut b = Brush::from_pict(ilbm.bitmap, xpc);
     for p in b.pict.pixels.iter_mut() {
         *p &= mask;

@@ -26,6 +26,6 @@ pub mod symmetry;
 #[rustfmt::skip]
 pub mod art;
 
-pub use bitmap::{Bitmap, Rect};
+pub use bitmap::{Bitmap, Pixel, Rect};
 pub use brush::Brush;
 pub use paint::{PaintMode, PaintState};

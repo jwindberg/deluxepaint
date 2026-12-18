@@ -115,33 +115,52 @@ A picture named on the command line is opened at start.
 - **Opening** (File ▸ Open): IFF ILBM and PBM (PC DeluxePaint), PNG and
   APNG, GIF, JPEG, BMP, WebP, TIFF and PCX, at their own
   size and in their own colors. A picture of 256 colors or fewer opens
-  exactly, and a PNG's or GIF's palette keeps its order. A full-color
-  picture (a photo) gets the best 256 colors, dithered unless File ▸
-  Dither Full-Color Pictures is off. Animated GIFs, APNGs and WebPs open
-  as animations. File ▸ Open Recent lists the last ten files opened or
-  saved.
-- **Amiga pictures**: extra half-brite pictures open with their 64 colors,
-  and HAM and 24-bit IFF pictures, brushes and animations (DeluxePaint V's
-  fish AnimBrushes) open as palette pictures of the best 256 colors. The
-  Amiga's display modes aren't emulated: these are only read.
+  exactly as an indexed picture, and a PNG's or GIF's palette keeps its
+  order. A picture of more colors (a photo, HAM, 24-bit IFF) opens as an
+  RGB picture, every color kept (see RGB pictures below). Animated GIFs,
+  APNGs and WebPs open as animations. File ▸ Open Recent lists the last
+  ten files opened or saved.
+- **Amiga pictures**: extra half-brite pictures open with their 64
+  colors, and HAM and 24-bit IFF pictures as RGB pictures. HAM and 24-bit
+  brushes and animations (DeluxePaint V's fish AnimBrushes) open in the
+  best 256 colors, dithered unless File ▸ Dither Full-Color Pictures is
+  off. The Amiga's display modes aren't emulated: these are only read.
+- **RGB pictures** (DeluxePaint V's 24-bit backing store): each picture
+  is indexed (up to 256 palette colors, as on the Amiga) or RGB (any of
+  16.7 million), shown in the status bar; Picture ▸ Mode converts.
+  Indexed to RGB loses nothing. RGB to Indexed keeps the palette if it
+  holds every color, else makes the best palette of the picture's number
+  of colors (Picture ▸ Colors), dithered as the preference says, and
+  asks first. In an RGB picture the palette is colors to pick from: any
+  color paints as itself, the mixer's spare slots and the eyedropper
+  included, and gradients, Smooth, Blend, Smear, Translucency, Process,
+  the media and Anti-alias blend freely. Shade, Cycle, color cycling,
+  Make Stencil, frame palettes and Remap work on palette numbers and are
+  unavailable there.
 - **Saving**: Save As offers IFF ILBM, PNG, GIF, JPEG, BMP, WebP
   (lossless), TIFF, PCX and IFF PBM (`.lbm`, PC DeluxePaint), and the
-  extension chooses.
+  extension chooses. Save then keeps saving to that file in that format.
+  When a format loses something (the color-cycling ranges you set, or
+  JPEG's exact colors, or WebP's and TIFF's palette order, or an RGB
+  picture's colors in GIF, PCX or PBM), the first save to that file says
+  what and offers IFF instead. PNG, GIF, BMP, PCX and PBM keep the
+  palette and pixels exactly. An RGB picture saves as a 24-bit IFF
+  (with its palette), and in full color as PNG, JPEG, BMP, WebP and TIFF.
+  Anim ▸ Save writes an IFF ANIM, an animated GIF or an animated PNG (an
+  RGB animation: APNG in full color, the others in its best 256 colors).
+  Brushes save as IFF, or PNG, GIF or WebP with their transparent color
+  (an RGB picture's: 24-bit IFF with a mask, or PNG and WebP with
+  alpha).
 - **Printing** (File ▸ Print, Ctrl+P): the picture, fitted to the page,
   through the system's print dialog (on Linux, the desktop's print
   service, xdg-desktop-portal), which sets the paper size and
   orientation. On a Mac, File ▸ Page Setup… (Ctrl+Shift+P) does too, and
-  until it's used each print turns the page to the picture's shape. Save then keeps saving to that file in that format. When a
-  format loses something (the color-cycling ranges you set, or JPEG's exact
-  colors, or WebP's and TIFF's palette order), the first save to that
-  file says what and offers IFF instead. PNG, GIF, BMP, PCX and PBM keep
-  the palette and pixels exactly. Anim ▸ Save writes an IFF ANIM, an
-  animated GIF or an animated PNG, and brushes save as IFF, or PNG, GIF or
-  WebP with their transparent color.
+  until it's used each print turns the page to the picture's shape.
 - **Clipboard**: Edit ▸ Copy (Ctrl+C) puts the brush on the system
   clipboard as an image, its transparent color clear (the picture, when
   there is no brush). Edit ▸ Paste as Brush (Ctrl+V) makes the
-  clipboard's image the brush, in the nearest palette colors.
+  clipboard's image the brush, in the nearest palette colors (in an RGB
+  picture, in its own).
 - **Preferences** are kept between runs: the window's size, the View
   menu's settings, dithering and the recent files, in
   `~/.config/DeluxePaint/settings.txt` on Linux (the system's settings

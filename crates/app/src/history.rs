@@ -16,7 +16,7 @@ const MAX_BYTES: usize = 256 << 20;
 
 pub enum Step {
     /// A rectangle of a frame, as it was.
-    Patch { frame: usize, rect: Rect, px: Vec<u8> },
+    Patch { frame: usize, rect: Rect, px: Vec<dpaint_engine::Pixel> },
     /// A frame of another size, and what else a resize changed.
     Whole { frame: usize, bm: Bitmap, extra: Option<Box<ResizeUndo>> },
 }
@@ -99,7 +99,7 @@ pub fn diff_rect(a: &Bitmap, b: &Bitmap) -> Option<Rect> {
     Some(Rect::new(left as i32, top as i32, (right - left + 1) as i32, (bottom - top + 1) as i32))
 }
 
-fn read_rect(bm: &Bitmap, r: Rect) -> Vec<u8> {
+fn read_rect(bm: &Bitmap, r: Rect) -> Vec<dpaint_engine::Pixel> {
     let mut out = Vec::with_capacity((r.w * r.h) as usize);
     for y in r.y..r.bottom() {
         let i = (y * bm.w + r.x) as usize;
@@ -108,7 +108,7 @@ fn read_rect(bm: &Bitmap, r: Rect) -> Vec<u8> {
     out
 }
 
-fn write_rect(bm: &mut Bitmap, r: Rect, px: &[u8]) {
+fn write_rect(bm: &mut Bitmap, r: Rect, px: &[dpaint_engine::Pixel]) {
     for (k, y) in (r.y..r.bottom()).enumerate() {
         let i = (y * bm.w + r.x) as usize;
         bm.pixels[i..i + r.w as usize].copy_from_slice(&px[k * r.w as usize..(k + 1) * r.w as usize]);

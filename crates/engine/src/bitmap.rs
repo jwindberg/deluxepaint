@@ -64,16 +64,20 @@ impl Rect {
     }
 }
 
-/// An indexed-color image, one byte per pixel.
+/// A pixel: a palette index (0 to 255) in an indexed picture, or a colour
+/// (0xRRGGBB) in an RGB one.
+pub type Pixel = u32;
+
+/// An image, one `Pixel` per pixel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bitmap {
     pub w: i32,
     pub h: i32,
-    pub pixels: Vec<u8>,
+    pub pixels: Vec<Pixel>,
 }
 
 impl Bitmap {
-    pub fn new(w: i32, h: i32, fill: u8) -> Self {
+    pub fn new(w: i32, h: i32, fill: Pixel) -> Self {
         let (w, h) = (w.max(0), h.max(0));
         Self {
             w,
@@ -93,7 +97,7 @@ impl Bitmap {
 
     /// The pixel, or 0 outside the bitmap.
     #[inline]
-    pub fn get(&self, x: i32, y: i32) -> u8 {
+    pub fn get(&self, x: i32, y: i32) -> Pixel {
         if self.in_bounds(x, y) {
             self.pixels[(y * self.w + x) as usize]
         } else {
@@ -102,17 +106,17 @@ impl Bitmap {
     }
 
     #[inline]
-    pub fn set(&mut self, x: i32, y: i32, c: u8) {
+    pub fn set(&mut self, x: i32, y: i32, c: Pixel) {
         if self.in_bounds(x, y) {
             self.pixels[(y * self.w + x) as usize] = c;
         }
     }
 
-    pub fn fill(&mut self, c: u8) {
+    pub fn fill(&mut self, c: Pixel) {
         self.pixels.fill(c);
     }
 
-    pub fn fill_rect(&mut self, r: Rect, c: u8) {
+    pub fn fill_rect(&mut self, r: Rect, c: Pixel) {
         if let Some(r) = r.intersect(&self.bounds()) {
             for y in r.y..r.bottom() {
                 let row = (y * self.w) as usize;
@@ -123,7 +127,7 @@ impl Bitmap {
 
     /// A copy of the rectangle `r`; pixels outside this bitmap become
     /// `outside`.
-    pub fn extract(&self, r: Rect, outside: u8) -> Bitmap {
+    pub fn extract(&self, r: Rect, outside: Pixel) -> Bitmap {
         let mut out = Bitmap::new(r.w, r.h, outside);
         if let Some(c) = r.intersect(&self.bounds()) {
             for y in c.y..c.bottom() {

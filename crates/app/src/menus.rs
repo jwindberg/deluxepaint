@@ -17,6 +17,8 @@ pub enum Cmd {
     Dither,
     Quit,
     Depth(u32),
+    /// Picture ▸ Mode: false for indexed, true for RGB.
+    PicMode(bool),
     FillType,
     PaintCursor,
     Magnifier,
@@ -268,6 +270,13 @@ pub fn build() -> Vec<Menu> {
                     (1..=8)
                         .map(|d| it(&format!("{}", 1 << d), "", Cmd::Depth(d)))
                         .collect(),
+                ),
+                sub(
+                    "Mode",
+                    vec![
+                        it("Indexed", "", Cmd::PicMode(false)),
+                        it("RGB", "", Cmd::PicMode(true)),
+                    ],
                 ),
                 sub(
                     "Color Control",

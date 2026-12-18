@@ -13,24 +13,33 @@ use crate::brush::Brush;
 use crate::palette::Rgb;
 
 /// `cels` cels from `from` to `to`, both included, in the colours of
-/// `palette` (its first `n_colors`).
-pub fn morph(from: &Brush, to: &Brush, palette: &[Rgb], n_colors: usize, cels: usize) -> Vec<Brush> {
+/// `pal`; with no palette (an RGB picture) pixels are colours and the
+/// mixes are kept.
+pub fn morph(from: &Brush, to: &Brush, pal: Option<&[Rgb]>, cels: usize) -> Vec<Brush> {
     let cels = cels.max(2);
     let (fa, fb) = (Field::of(from), Field::of(to));
-    let n = n_colors.min(palette.len()).max(1);
+    let palette = pal.unwrap_or(&[]);
+    let n = palette.len().max(1);
+    let color = |p: crate::bitmap::Pixel| match pal {
+        Some(pal) => pal.get(p as usize).copied().unwrap_or(0),
+        None => p & 0xffffff,
+    };
     let xpc = from.xpcolor;
     // The nearest colour that isn't the transparent one, remembered.
     let mut cache = std::collections::HashMap::new();
-    let mut nearest = |c: Rgb| -> u8 {
+    let mut nearest = |c: Rgb| -> crate::bitmap::Pixel {
+        if pal.is_none() {
+            return c;
+        }
         *cache.entry(c).or_insert_with(|| {
             let mut best = (u32::MAX, if xpc == 0 { 1 } else { 0 });
             for (i, &p) in palette.iter().enumerate().take(n) {
-                if i as u8 == xpc {
+                if i as crate::bitmap::Pixel == xpc {
                     continue;
                 }
                 let d = dist2(p, c);
                 if d < best.0 {
-                    best = (d, i as u8);
+                    best = (d, i as crate::bitmap::Pixel);
                 }
             }
             best.1
@@ -52,9 +61,9 @@ pub fn morph(from: &Brush, to: &Brush, palette: &[Rgb], n_colors: usize, cels: u
                         continue;
                     }
                     let c = match (ca, cb) {
-                        (Some(a), Some(b)) => mix(palette[a as usize], palette[b as usize], t),
-                        (Some(a), None) => palette[a as usize],
-                        (None, Some(b)) => palette[b as usize],
+                        (Some(a), Some(b)) => mix(color(a), color(b), t),
+                        (Some(a), None) => color(a),
+                        (None, Some(b)) => color(b),
                         (None, None) => continue,
                     };
                     pict.set(x, y, nearest(c));
@@ -77,7 +86,7 @@ struct Field {
     w: i32,
     h: i32,
     dist: Vec<f32>,
-    color: Vec<Option<u8>>,
+    color: Vec<Option<crate::bitmap::Pixel>>,
 }
 
 impl Field {
@@ -105,7 +114,7 @@ impl Field {
     }
 
     /// The distance and colour at a proportional position.
-    fn at(&self, u: f32, v: f32) -> (f32, Option<u8>) {
+    fn at(&self, u: f32, v: f32) -> (f32, Option<crate::bitmap::Pixel>) {
         let x = ((u * self.w as f32) as i32).clamp(0, self.w - 1);
         let y = ((v * self.h as f32) as i32).clamp(0, self.h - 1);
         let i = (y * self.w + x) as usize;

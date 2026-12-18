@@ -2,7 +2,7 @@
 //! the more general connected areas DeluxePaint V's magic-wand pickup
 //! takes.
 
-use crate::bitmap::{Bitmap, Rect};
+use crate::bitmap::{Bitmap, Pixel, Rect};
 
 /// The spans `(x, y, width)` of the 4-connected area around (sx, sy) that
 /// has the seed pixel's color, inside `clip`. Empty if the seed is outside.
@@ -21,7 +21,7 @@ pub fn region_spans(
     clip: &Rect,
     sx: i32,
     sy: i32,
-    keep: impl Fn(u8) -> bool,
+    keep: impl Fn(Pixel) -> bool,
 ) -> Vec<(i32, i32, i32)> {
     let Some(clip) = clip.intersect(&bm.bounds()) else {
         return Vec::new();

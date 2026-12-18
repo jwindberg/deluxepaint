@@ -2,7 +2,7 @@
 //! DPIFF.C): bitplanes interleaved by row, ByteRun1-compressed, with the
 //! color map and DeluxePaint's color-cycling ranges.
 
-use crate::bitmap::Bitmap;
+use crate::bitmap::{Bitmap, Pixel};
 use crate::cycle::Range;
 use crate::palette::Rgb;
 
@@ -123,21 +123,39 @@ pub fn read_ilbm(data: &[u8]) -> Result<Ilbm, IffError> {
 
 /// `read_ilbm`, choosing whether full-color pictures are dithered.
 pub fn read_ilbm_with(data: &[u8], dither: bool) -> Result<Ilbm, IffError> {
+    read_ilbm_full(data, dither).map(|(i, _)| i)
+}
+
+/// `read_ilbm_with`, and for a HAM or 24-bit picture its true colors too
+/// (0xRRGGBB, a pixel each), for opening it as an RGB picture.
+pub fn read_ilbm_full(data: &[u8], dither: bool) -> Result<(Ilbm, Option<Vec<Rgb>>), IffError> {
     let (ilbm, deep) = decode(data)?;
-    Ok(match deep {
+    let full = match &deep {
+        Some(px) => Some(px.iter().map(|&v| v & 0xffffff).collect()),
+        None if is_ham(&ilbm) => Some(ham_rgb(&ilbm.bitmap, ilbm.depth, &ilbm.colors)),
+        None => None,
+    };
+    Ok((read_decoded(ilbm, deep, dither), full))
+}
+
+fn read_decoded(ilbm: Ilbm, deep: Option<Vec<u32>>, dither: bool) -> Ilbm {
+    match deep {
         Some(px) => {
             let rgb: Vec<Rgb> = px.iter().map(|&v| v & 0xffffff).collect();
             let transparent = (ilbm.masking == MSK_HAS_TRANSPARENT_COLOR)
                 .then_some(ilbm.transparent as u32);
-            let keyed: Vec<u32> = px
-                .iter()
-                .zip(&rgb)
-                .map(|(&v, &c)| if Some(v) == transparent { c } else { c | OPAQUE })
-                .collect();
+            let keyed: Vec<u32> = if ilbm.masking == MSK_HAS_MASK {
+                px // opaque as the mask plane says
+            } else {
+                px.iter()
+                    .zip(&rgb)
+                    .map(|(&v, &c)| if Some(v) == transparent { c } else { c | OPAQUE })
+                    .collect()
+            };
             indexed(ilbm, &[keyed], dither).0
         }
         None => finish(ilbm, dither),
-    })
+    }
 }
 
 /// An ILBM as stored: plane values, HAM and half-brite not applied (no
@@ -187,7 +205,7 @@ pub fn ham_rgb(bm: &Bitmap, depth: u8, cmap: &[Rgb]) -> Vec<Rgb> {
     for y in 0..bm.h {
         let mut c = col(0);
         for x in 0..bm.w {
-            let v = bm.pixels[(y * bm.w + x) as usize] as u32;
+            let v = bm.pixels[(y * bm.w + x) as usize];
             let d = v & mask;
             c = match v >> bits {
                 0 => col(d),
@@ -214,7 +232,7 @@ pub fn indexed(mut ilbm: Ilbm, frames: &[Vec<u32>], dither: bool) -> (Ilbm, Vec<
     let (pal, out, xpc) = crate::quantize::frames_indexed(frames, w as usize, h as usize, None, dither);
     let bms: Vec<Bitmap> = out
         .into_iter()
-        .map(|pixels| Bitmap { w, h, pixels })
+        .map(|pixels| Bitmap { w, h, pixels: pixels.into_iter().map(Pixel::from).collect() })
         .collect();
     ilbm.bitmap = bms[0].clone();
     ilbm.depth = crate::quantize::depth_for(pal.len()) as u8;
@@ -227,6 +245,8 @@ pub fn indexed(mut ilbm: Ilbm, frames: &[Vec<u32>], dither: bool) -> (Ilbm, Vec<
             ilbm.transparent = t as u16;
         }
         None if ilbm.masking == MSK_HAS_TRANSPARENT_COLOR => ilbm.transparent = 0,
+        // The mask plane went into the colors; nothing is clear.
+        None if ilbm.masking == MSK_HAS_MASK => ilbm.masking = MSK_NONE,
         None => {}
     }
     (ilbm, bms)
@@ -257,7 +277,7 @@ pub fn ham_keyed(ilbm: &Ilbm, bm: &Bitmap) -> Vec<u32> {
     let (key, key_rgb) = if !brush {
         (None, None)
     } else if t < 1 << ilbm.depth {
-        (Some(t as u8), None)
+        (Some(t as Pixel), None)
     } else {
         let g = |s: u32| ((t >> s) & 15) * 17;
         (None, Some(g(8) << 16 | g(4) << 8 | g(0)))
@@ -354,7 +374,9 @@ fn decode(data: &[u8]) -> Result<(Ilbm, Option<Vec<u32>>), IffError> {
                 p += rb;
             }
             let i = (y * w) as usize;
-            bitmap.pixels[i..i + w as usize].copy_from_slice(&row[..w as usize]);
+            for (d, &s) in bitmap.pixels[i..i + w as usize].iter_mut().zip(&row[..w as usize]) {
+                *d = s as Pixel;
+            }
         }
     } else if let Some(body) = body {
         let rb = row_bytes(w);
@@ -375,7 +397,15 @@ fn decode(data: &[u8]) -> Result<(Ilbm, Option<Vec<u32>>), IffError> {
                     p += rb;
                 }
                 if plane >= depth as usize {
-                    continue; // the mask plane
+                    // The mask plane: a 24-bit brush's opaque pixels.
+                    if let Some(deep) = deep.as_mut() {
+                        for x in 0..w {
+                            if row[(x / 8) as usize] & (0x80 >> (x % 8)) != 0 {
+                                deep[(y * w + x) as usize] |= OPAQUE;
+                            }
+                        }
+                    }
+                    continue;
                 }
                 if let Some(deep) = deep.as_mut() {
                     // 24-bit: red in planes 0–7, green 8–15, blue 16–23
@@ -391,7 +421,7 @@ fn decode(data: &[u8]) -> Result<(Ilbm, Option<Vec<u32>>), IffError> {
                     }
                     continue;
                 }
-                let bit = 1u8 << plane;
+                let bit = 1u32 << plane;
                 for x in 0..w {
                     if row[(x / 8) as usize] & (0x80 >> (x % 8)) != 0 {
                         let i = (y * w + x) as usize;
@@ -457,7 +487,7 @@ fn write_form(ilbm: &Ilbm, pbm: bool) -> Vec<u8> {
     bmhd.extend_from_slice(&ilbm.page_h.to_be_bytes());
 
     let mut cmap = Vec::new();
-    for &c in ilbm.colors.iter().take(1 << depth) {
+    for &c in ilbm.colors.iter().take(1usize << depth.min(8)) {
         cmap.push((c >> 16) as u8);
         cmap.push((c >> 8) as u8);
         cmap.push(c as u8);
@@ -470,15 +500,32 @@ fn write_form(ilbm: &Ilbm, pbm: bool) -> Vec<u8> {
     for y in 0..bm.h {
         if pbm {
             let i = (y * bm.w) as usize;
-            chunky[..bm.w as usize].copy_from_slice(&bm.pixels[i..i + bm.w as usize]);
+            for (d, &s) in chunky[..bm.w as usize].iter_mut().zip(&bm.pixels[i..i + bm.w as usize]) {
+                *d = s as u8;
+            }
             pack_row(&chunky, &mut body);
             continue;
         }
         for plane in 0..depth {
             row.fill(0);
-            let bit = 1u8 << plane;
+            // A 24-bit picture (pixels 0xRRGGBB): red's planes first.
+            let bit = if depth > 8 {
+                1u32 << (16 - (plane as u32 / 8) * 8 + plane as u32 % 8)
+            } else {
+                1u32 << plane
+            };
             for x in 0..bm.w {
                 if bm.pixels[(y * bm.w + x) as usize] & bit != 0 {
+                    row[(x / 8) as usize] |= 0x80 >> (x % 8);
+                }
+            }
+            pack_row(&row, &mut body);
+        }
+        if depth > 8 && ilbm.masking == MSK_HAS_MASK {
+            // A 24-bit brush's mask plane: the pixels with `OPAQUE` set.
+            row.fill(0);
+            for x in 0..bm.w {
+                if bm.pixels[(y * bm.w + x) as usize] & OPAQUE != 0 {
                     row[(x / 8) as usize] |= 0x80 >> (x % 8);
                 }
             }

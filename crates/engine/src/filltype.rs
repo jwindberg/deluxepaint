@@ -3,7 +3,7 @@
 //! (x, y, width) runs, and is filled solid, with the brush, or with a
 //! gradient through a color range, dithered.
 
-use crate::bitmap::{Bitmap, Rect};
+use crate::bitmap::{Bitmap, Pixel, Rect};
 use crate::brush::Brush;
 
 /// The gradient styles of the requester's range section.
@@ -117,8 +117,11 @@ impl FillType {
 pub struct FillSource<'a> {
     pub fill: FillType,
     /// The range a gradient runs through, low to high.
-    pub low: u8,
-    pub high: u8,
+    pub low: Pixel,
+    pub high: Pixel,
+    /// An RGB picture's gradient: its colors, first to last, in place of
+    /// the range's palette indexes.
+    pub ramp: Option<Vec<Pixel>>,
     pub brush: Option<&'a Brush>,
     /// For the directional gradients: the line from its start (the shape's
     /// center) to the point the user chose.
@@ -311,7 +314,7 @@ pub fn fill_spans_with(
     clip: &Rect,
     spans: &[Span],
     src: &FillSource,
-    write: impl Fn(&mut Bitmap, i32, i32, u8),
+    write: impl Fn(&mut Bitmap, i32, i32, Pixel),
 ) {
     let Some(clip) = clip.intersect(&bm.bounds()) else {
         return;
@@ -319,7 +322,7 @@ pub fn fill_spans_with(
     let Some(b) = spans_bounds(spans) else {
         return;
     };
-    let put = |bm: &mut Bitmap, x: i32, y: i32, c: u8| {
+    let put = |bm: &mut Bitmap, x: i32, y: i32, c: Pixel| {
         if clip.contains(x, y) {
             write(bm, x, y, c);
         }
@@ -356,8 +359,15 @@ pub fn fill_spans_with(
             let mask = Mask::new(b, spans);
             let t = gradient_field(g, &mask, spans, src.dir);
             let (lo, hi) = (src.low.min(src.high), src.low.max(src.high));
-            let n = (hi - lo) as f32 + 1.0;
-            let top = (hi - lo) as i32;
+            let top = match &src.ramp {
+                Some(r) => r.len().max(1) as i32 - 1,
+                None => (hi - lo) as i32,
+            };
+            let n = top as f32 + 1.0;
+            let color = |k: i32| match &src.ramp {
+                Some(r) => r.get(k as usize).copied().unwrap_or(0),
+                None => lo + k as Pixel,
+            };
             let mut seed = src.seed | 1;
             // Error carried to this row and the next, for Smooth.
             let w = b.w as usize;
@@ -393,7 +403,7 @@ pub fn fill_spans_with(
                             k as i32
                         }
                     };
-                    put(bm, xx, y, lo + k.clamp(0, top) as u8);
+                    put(bm, xx, y, color(k.clamp(0, top)));
                 }
                 if src.fill.dither == Dither::Smooth {
                     std::mem::swap(&mut err, &mut next);

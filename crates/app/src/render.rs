@@ -4,7 +4,7 @@
 //! screen and erased it again; drawing it on a fresh copy of the picture
 //! each frame gives the same look.
 
-use dpaint_engine::{Bitmap, Brush, PaintMode, Rect};
+use dpaint_engine::{Bitmap, Brush, PaintMode, Pixel, Rect};
 
 use crate::dp::{Capture, DIV_W, Dp, Pickup, STATUS_H};
 use crate::draw::{self, E, M, Op, PE, S};
@@ -31,7 +31,7 @@ fn show_brush(dp: &Dp, bm: &mut Bitmap, x: i32, y: i32) {
 fn xor_brush(dp: &Dp, bm: &mut Bitmap, b: &Brush, x: i32, y: i32, thin: bool) {
     let clip = dp.clip();
     if thin {
-        draw::xor_pixel(bm, &clip, dp.n_colors, x, y);
+        draw::xor_pixel(bm, &clip, dp.xor_n(), x, y);
         return;
     }
     let mut ps = dp.ps.clone();
@@ -44,7 +44,7 @@ fn xor_brush(dp: &Dp, bm: &mut Bitmap, b: &Brush, x: i32, y: i32, thin: bool) {
 /// brush as a wire frame with its axes, or the brush itself while flat.
 fn show_persp(dp: &Dp, bm: &mut Bitmap, x: i32, y: i32) {
     let clip = dp.clip();
-    let n = dp.n_colors;
+    let n = dp.xor_n();
     let (cx, cy) = (dp.persp.center.0 as i32, dp.persp.center.1 as i32);
     draw::xor_line(bm, &clip, n, (cx - 6, cy), (cx + 6, cy));
     draw::xor_line(bm, &clip, n, (cx, cy - 6), (cx, cy - 1));
@@ -75,11 +75,11 @@ fn show_persp(dp: &Dp, bm: &mut Bitmap, x: i32, y: i32) {
 fn xhair(dp: &Dp, bm: &mut Bitmap, x: i32, y: i32) {
     let clip = dp.clip();
     for xx in clip.x..clip.right() {
-        draw::xor_pixel(bm, &clip, dp.n_colors, xx, y);
+        draw::xor_pixel(bm, &clip, dp.xor_n(), xx, y);
     }
     for yy in clip.y..clip.bottom() {
         if yy != y {
-            draw::xor_pixel(bm, &clip, dp.n_colors, x, yy);
+            draw::xor_pixel(bm, &clip, dp.xor_n(), x, yy);
         }
     }
 }
@@ -90,7 +90,7 @@ fn brush_box(dp: &Dp, bm: &mut Bitmap, x: i32, y: i32) {
     draw::xor_frame(
         bm,
         &dp.clip(),
-        dp.n_colors,
+        dp.xor_n(),
         Rect::new(x - b.xoffs, y - b.yoffs, b.w(), b.h()),
     );
 }
@@ -105,7 +105,7 @@ fn rot_box(dp: &Dp, bm: &mut Bitmap, x: i32, y: i32) {
     let p1 = (pin.0 + f(w * cs), pin.1 + f(w * sn));
     let p2 = (p1.0 + f(h * sn), p1.1 + f(-h * cs));
     let p3 = (pin.0 + f(h * sn), pin.1 + f(-h * cs));
-    let (clip, n) = (dp.clip(), dp.n_colors);
+    let (clip, n) = (dp.clip(), dp.xor_n());
     draw::xor_line(bm, &clip, n, pin, p1);
     draw::xor_line(bm, &clip, n, p1, p2);
     draw::xor_line(bm, &clip, n, p2, p3);
@@ -121,7 +121,7 @@ fn feedback(dp: &Dp, bm: &mut Bitmap) {
     let p = dp.pnts;
     let (mx, my) = p[M];
     let clip = dp.clip();
-    let n = dp.n_colors;
+    let n = dp.xor_n();
     match dp.imode {
         IMode::Shade | IMode::Draw | IMode::AirBrush => {
             if up {
@@ -346,7 +346,11 @@ fn status_bar(s: &mut Screen, dp: &Dp) {
     }
     x += 150;
     x += s.text(
-        &format!("{} × {}, {} colors", dp.canvas.w, dp.canvas.h, dp.n_colors),
+        &if dp.rgb {
+            format!("{} × {}, RGB", dp.canvas.w, dp.canvas.h)
+        } else {
+            format!("{} × {}, {} colors", dp.canvas.w, dp.canvas.h, dp.n_colors)
+        },
         x,
         base,
         TEXT,
@@ -405,10 +409,12 @@ fn show_view(s: &mut Screen, dp: &Dp, disp: &Bitmap, r: Rect) {
     } else {
         Vec::new()
     };
-    if down > 1 || !layers.is_empty() {
+    if down > 1 || !layers.is_empty() || dp.rgb {
         // In true color: zoomed out, each screen pixel averages the
         // picture pixels under it; the LightTable dims its layers.
         let cols = dp.display_colors();
+        let rgb = dp.rgb;
+        let shown = |p: Pixel| if rgb { p & 0xffffff } else { cols[p as usize] };
         let bg = dp.ps.bg;
         let color = |x: i32, y: i32| {
             let c = disp.get(x, y);
@@ -417,11 +423,11 @@ fn show_view(s: &mut Screen, dp: &Dp, disp: &Bitmap, r: Rect) {
                 for &(f, dim) in &layers {
                     let p = f.pixels[i];
                     if p != bg {
-                        return crate::anim::dim_rgb(cols[p as usize], dim, cols[bg as usize]);
+                        return crate::anim::dim_rgb(shown(p), dim, shown(bg));
                     }
                 }
             }
-            cols[c as usize]
+            shown(c)
         };
         let mut px = vec![0u32; (r.w * r.h) as usize];
         for y in 0..r.h {
@@ -534,7 +540,9 @@ pub fn compose(dp: &Dp, s: &mut Screen) {
         s.fill_rect(Rect::new(div.x, div.y, 1, div.h), BORDER);
         s.fill_rect(Rect::new(div.right() - 1, div.y, 1, div.h), BORDER);
         let gp = dp.mag_pane();
-        s.magnify(
+        let magnify = if dp.rgb { Screen::magnify_rgb } else { Screen::magnify };
+        magnify(
+            s,
             &disp,
             dp.mag_pos.0,
             dp.mag_pos.1,

@@ -25,8 +25,8 @@ impl Range {
     pub fn is_set(&self) -> bool {
         self.high > self.low
     }
-    pub fn contains(&self, c: u8) -> bool {
-        self.is_set() && c >= self.low && c <= self.high
+    pub fn contains(&self, c: crate::bitmap::Pixel) -> bool {
+        self.is_set() && c >= self.low as crate::bitmap::Pixel && c <= self.high as crate::bitmap::Pixel
     }
 }
 
@@ -71,12 +71,12 @@ pub fn cycle_tick(ranges: &mut [Range; MAX_CYCLES], colors: &mut [Rgb]) -> bool 
 }
 
 /// The first range holding color `c`, if any (`FindCycle`).
-pub fn find_range(ranges: &[Range; MAX_CYCLES], c: u8) -> Option<usize> {
+pub fn find_range(ranges: &[Range; MAX_CYCLES], c: crate::bitmap::Pixel) -> Option<usize> {
     ranges.iter().position(|r| r.contains(c))
 }
 
 /// The cycling range holding color `c`, if any.
-pub fn find_cycle(ranges: &[Range; MAX_CYCLES], c: u8) -> Option<(u8, u8)> {
+pub fn find_cycle(ranges: &[Range; MAX_CYCLES], c: crate::bitmap::Pixel) -> Option<(u8, u8)> {
     ranges
         .iter()
         .find(|r| r.contains(c) && r.rate > 0)

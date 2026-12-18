@@ -6,7 +6,7 @@
 use std::io::Cursor;
 use std::path::Path;
 
-use dpaint_engine::Bitmap;
+use dpaint_engine::{Bitmap, Pixel};
 use dpaint_engine::palette::Rgb;
 use dpaint_engine::quantize;
 
@@ -67,6 +67,9 @@ pub struct Picture {
     pub frames: Vec<Bitmap>,
     pub transparent: Option<u8>,
     pub delays: Vec<u32>,
+    /// More than 256 colors: the frames in true color (0xRRGGBB; clear
+    /// pixels black), for opening as an RGB picture.
+    pub full: Option<Vec<Bitmap>>,
 }
 
 /// Full-color frames as read, before the palette is made.
@@ -266,8 +269,22 @@ pub fn read(data: &[u8], dither: bool) -> Result<Picture, String> {
     let source = d.source.as_ref().map(|(p, x)| (p.as_slice(), *x));
     let (colors, frames, transparent) = quantize::frames_indexed(&d.frames, d.w, d.h, source, dither);
     let (w, h) = (d.w as i32, d.h as i32);
-    let frames = frames.into_iter().map(|pixels| Bitmap { w, h, pixels }).collect();
-    Ok(Picture { w, h, colors, frames, transparent, delays: d.delays })
+    let opaque = |v: u32| v >> 24 >= 0x80;
+    let many = {
+        let mut seen = std::collections::HashSet::new();
+        d.frames.iter().flatten().filter(|&&v| opaque(v)).any(|&v| seen.insert(v & 0xffffff) && seen.len() > 256)
+    };
+    let full = many.then(|| {
+        d.frames
+            .iter()
+            .map(|f| Bitmap { w, h, pixels: f.iter().map(|&v| if opaque(v) { v & 0xffffff } else { 0 }).collect() })
+            .collect()
+    });
+    let frames = frames
+        .into_iter()
+        .map(|pixels| Bitmap { w, h, pixels: pixels.into_iter().map(Pixel::from).collect() })
+        .collect();
+    Ok(Picture { w, h, colors, frames, transparent, delays: d.delays, full })
 }
 
 fn rgb_bytes(colors: &[Rgb]) -> Vec<u8> {
@@ -288,9 +305,14 @@ pub fn write_png(bm: &Bitmap, colors: &[Rgb], transparent: Option<u8>) -> Result
             e.set_trns(trns);
         }
         let mut w = e.write_header().map_err(|e| e.to_string())?;
-        w.write_image_data(&bm.pixels).map_err(|e| e.to_string())?;
+        w.write_image_data(&index_bytes(bm)).map_err(|e| e.to_string())?;
     }
     Ok(out)
+}
+
+/// An indexed picture's pixels as bytes, for the writers.
+fn index_bytes(bm: &Bitmap) -> Vec<u8> {
+    bm.pixels.iter().map(|&p| p as u8).collect()
 }
 
 /// An animated PNG (APNG) that loops, each frame shown for `delay_ms`.
@@ -306,7 +328,7 @@ pub fn write_apng(frames: &[&Bitmap], colors: &[Rgb], delay_ms: u32) -> Result<V
         e.set_frame_delay(delay_ms.min(65535) as u16, 1000).map_err(|e| e.to_string())?;
         let mut w = e.write_header().map_err(|e| e.to_string())?;
         for f in frames {
-            w.write_image_data(&f.pixels).map_err(|e| e.to_string())?;
+            w.write_image_data(&index_bytes(f)).map_err(|e| e.to_string())?;
         }
         w.finish().map_err(|e| e.to_string())?;
     }
@@ -318,7 +340,7 @@ fn rgba_image(bm: &Bitmap, colors: &[Rgb], transparent: Option<u8>) -> Vec<u8> {
         .iter()
         .flat_map(|&p| {
             let c = colors.get(p as usize).copied().unwrap_or(0);
-            let a = if Some(p) == transparent { 0 } else { 255 };
+            let a = if Some(p as u8) == transparent && p < 256 { 0 } else { 255 };
             [(c >> 16) as u8, (c >> 8) as u8, c as u8, a]
         })
         .collect()
@@ -362,7 +384,7 @@ pub fn write_gif(frames: &[&Bitmap], colors: &[Rgb], delay_ms: u32, transparent:
             let f = gif::Frame {
                 width: w,
                 height: h,
-                buffer: std::borrow::Cow::Borrowed(&bm.pixels),
+                buffer: std::borrow::Cow::Owned(index_bytes(bm)),
                 delay: (delay_ms / 10).max(1) as u16,
                 dispose: gif::DisposalMethod::Keep,
                 transparent,
@@ -400,8 +422,80 @@ pub fn write_bmp(bm: &Bitmap, colors: &[Rgb]) -> Result<Vec<u8>, String> {
     pal.resize(256, [0; 3]);
     let mut out = Vec::new();
     image::codecs::bmp::BmpEncoder::new(&mut out)
-        .encode_with_palette(&bm.pixels, bm.w as u32, bm.h as u32, image::ExtendedColorType::L8, Some(&pal))
+        .encode_with_palette(&index_bytes(bm), bm.w as u32, bm.h as u32, image::ExtendedColorType::L8, Some(&pal))
         .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// An RGB picture's pixels (0xRRGGBB) as the best 256 colors and their
+/// palette, for the formats that hold no more.
+pub fn quantized(bm: &Bitmap, dither: bool) -> (Bitmap, Vec<Rgb>) {
+    let px: Vec<u32> = bm.pixels.iter().map(|&p| p | quantize::OPAQUE_BIT).collect();
+    let (pal, out, _) = quantize::frames_indexed(&[px], bm.w as usize, bm.h as usize, None, dither);
+    let pixels = out.into_iter().next().unwrap_or_default().into_iter().map(Pixel::from).collect();
+    (Bitmap { w: bm.w, h: bm.h, pixels }, pal)
+}
+
+/// Writes an RGB picture (pixels 0xRRGGBB) in a format other than IFF:
+/// in full color where the format allows, else the best 256 colors.
+pub fn write_rgb(fmt: Format, bm: &Bitmap, dither: bool) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    let rgb: Vec<u8> = bm.pixels.iter().flat_map(|&c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]).collect();
+    let (w, h) = (bm.w as u32, bm.h as u32);
+    let t = image::ExtendedColorType::Rgb8;
+    let mut out = Cursor::new(Vec::new());
+    let r = match fmt {
+        Format::Png => image::codecs::png::PngEncoder::new(&mut out).write_image(&rgb, w, h, t),
+        Format::Jpeg => image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).write_image(&rgb, w, h, t),
+        Format::Bmp => image::codecs::bmp::BmpEncoder::new(&mut out).write_image(&rgb, w, h, t),
+        Format::Tiff => image::codecs::tiff::TiffEncoder::new(&mut out).write_image(&rgb, w, h, t),
+        Format::Webp => image::codecs::webp::WebPEncoder::new_lossless(&mut out).write_image(&rgb, w, h, t),
+        _ => {
+            let (q, pal) = quantized(bm, dither);
+            return write(fmt, &q, &pal, None);
+        }
+    };
+    r.map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+/// A PNG or lossless WebP with alpha from RGB pixels whose top byte is
+/// set where they are opaque.
+pub fn write_rgba(fmt: Format, bm: &Bitmap) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    let rgba: Vec<u8> = bm
+        .pixels
+        .iter()
+        .flat_map(|&c| [(c >> 16) as u8, (c >> 8) as u8, c as u8, if c >> 24 != 0 { 255 } else { 0 }])
+        .collect();
+    let (w, h) = (bm.w as u32, bm.h as u32);
+    let t = image::ExtendedColorType::Rgba8;
+    let mut out = Cursor::new(Vec::new());
+    match fmt {
+        Format::Webp => image::codecs::webp::WebPEncoder::new_lossless(&mut out).write_image(&rgba, w, h, t),
+        _ => image::codecs::png::PngEncoder::new(&mut out).write_image(&rgba, w, h, t),
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+/// An animated PNG in full color (frames of 0xRRGGBB pixels).
+pub fn write_apng_rgb(frames: &[&Bitmap], delay_ms: u32) -> Result<Vec<u8>, String> {
+    let bm = frames[0];
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, bm.w as u32, bm.h as u32);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.set_animated(frames.len() as u32, 0).map_err(|e| e.to_string())?;
+        e.set_frame_delay(delay_ms.min(65535) as u16, 1000).map_err(|e| e.to_string())?;
+        let mut w = e.write_header().map_err(|e| e.to_string())?;
+        for f in frames {
+            let rgb: Vec<u8> = f.pixels.iter().flat_map(|&c| [(c >> 16) as u8, (c >> 8) as u8, c as u8]).collect();
+            w.write_image_data(&rgb).map_err(|e| e.to_string())?;
+        }
+        w.finish().map_err(|e| e.to_string())?;
+    }
     Ok(out)
 }
 

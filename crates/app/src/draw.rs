@@ -375,7 +375,7 @@ pub fn fill_polygon(bm: &mut Bitmap, ps: &mut PaintState, clip: &Rect, pts: &[(i
 /// XOR drawing for feedback (`TempXOR`): complements every plane.
 pub fn xor_pixel(bm: &mut Bitmap, clip: &Rect, n_colors: usize, x: i32, y: i32) {
     if clip.contains(x, y) && bm.in_bounds(x, y) {
-        let c = bm.get(x, y) ^ ((n_colors - 1) as u8);
+        let c = bm.get(x, y) ^ ((n_colors - 1) as dpaint_engine::Pixel);
         bm.set(x, y, c);
     }
 }

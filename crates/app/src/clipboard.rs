@@ -24,7 +24,7 @@ impl Dp {
         };
         let mut bytes = Vec::with_capacity(bm.pixels.len() * 4);
         for &p in &bm.pixels {
-            let c = colors[p as usize];
+            let c = if self.rgb { p & 0xffffff } else { colors[p as usize] };
             let a = if Some(p) == clear { 0 } else { 255 };
             bytes.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, c as u8, a]);
         }
@@ -58,7 +58,11 @@ impl Dp {
             .as_chunks::<4>().0.iter()
             .map(|c| (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32)
             .collect();
-        let mut px = quantize::remap(&rgb, w, h, pal, self.dither);
+        let mut px: Vec<dpaint_engine::Pixel> = if self.rgb {
+            rgb
+        } else {
+            quantize::remap(&rgb, w, h, pal, self.dither).into_iter().map(Into::into).collect()
+        };
         // The transparent color: the background, as for a brush picked up.
         let clear = self.ps.bg;
         let any_clear = img.bytes.as_chunks::<4>().0.iter().any(|c| c[3] < 128);
@@ -71,6 +75,6 @@ impl Dp {
         }
         let bm = Bitmap { w: w as i32, h: h as i32, pixels: px };
         let colors = self.colors;
-        self.set_brush(Brush::from_pict(bm, clear), &colors);
+        self.set_brush_pixels(Brush::from_pict(bm, clear), &colors);
     }
 }

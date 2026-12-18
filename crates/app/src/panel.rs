@@ -196,11 +196,11 @@ pub fn mouse_down(dp: &mut Dp, but: u8, x: i32, y: i32) {
         Part::Colors => {
             let c = l
                 .col_at(x - l.colors.x, y - l.colors.y)
-                .clamp(0, dp.n_colors as i32 - 1) as u8;
+                .clamp(0, dp.n_colors as i32 - 1) as dpaint_engine::Pixel;
             if but == 1 {
-                dp.cp_chg_col(c);
+                dp.cp_chg_col(dp.slot_pixel(c as usize));
             } else {
-                dp.cp_chg_bg(c);
+                dp.cp_chg_bg(dp.slot_pixel(c as usize));
             }
             dp.cp_down = None;
         }
@@ -434,17 +434,29 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
 
     // The current colors (`cDspPaint`): background box, foreground disc.
     let cd = Rect::new(l.cdisp.x, l.cdisp.y, l.width, l.cdisp.h - 4);
-    s.fill_rect(cd, dp.ps.bg);
-    s.frame(Rect::new(cd.x - 1, cd.y - 1, cd.w + 1, cd.h + 2), BORDER);
     let rad = l.width / 5;
-    let fg = dp.ps.fg;
-    dpaint_engine::geom::fill_ellipse(
-        cd.x + (l.width - 1) / 2,
-        cd.y + cd.h / 2,
-        rad,
-        rad * 2 / 3,
-        |xx, yy, w| s.fill_rect(Rect::new(xx, yy, w, 1), fg),
-    );
+    let (ecx, ecy) = (cd.x + (l.width - 1) / 2, cd.y + cd.h / 2);
+    if dp.rgb {
+        // Colors that need not be in the palette: drawn in true color.
+        // (Its last column is the frame's.)
+        let pr = Rect::new(cd.x, cd.y, cd.w - 1, cd.h);
+        let mut px = vec![dp.ps.bg; (pr.w.max(0) * pr.h.max(0)) as usize];
+        dpaint_engine::geom::fill_ellipse(ecx, ecy, rad, rad * 2 / 3, |xx, yy, w| {
+            for x in xx.max(pr.x)..(xx + w).min(pr.right()) {
+                if yy >= pr.y && yy < pr.bottom() {
+                    px[((yy - pr.y) * pr.w + x - pr.x) as usize] = dp.ps.fg;
+                }
+            }
+        });
+        s.picture(pr, px);
+    } else {
+        s.fill_rect(cd, dp.ps.bg as u16);
+        let fg = dp.ps.fg as u16;
+        dpaint_engine::geom::fill_ellipse(ecx, ecy, rad, rad * 2 / 3, |xx, yy, w| {
+            s.fill_rect(Rect::new(xx, yy, w, 1), fg)
+        });
+    }
+    s.frame(Rect::new(cd.x - 1, cd.y - 1, cd.w + 1, cd.h + 2), BORDER);
 
     // The color palette (`ColWPaint`), color numbers down the columns.
     s.fill_rect(
@@ -473,9 +485,13 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
             l.col_uh + 1,
         )
     };
-    let b = cell(dp.ps.bg as i32);
-    s.frame(Rect::new(b.x + 1, b.y + 1, b.w - 2, b.h - 2), DISABLED);
-    let f = cell(dp.ps.fg as i32);
-    s.frame(f, DARK);
-    s.frame(Rect::new(f.x + 1, f.y + 1, f.w - 2, f.h - 2), WHITE);
+    if let Some(b) = dp.pixel_slot(dp.ps.bg) {
+        let b = cell(b as i32);
+        s.frame(Rect::new(b.x + 1, b.y + 1, b.w - 2, b.h - 2), DISABLED);
+    }
+    if let Some(f) = dp.pixel_slot(dp.ps.fg) {
+        let f = cell(f as i32);
+        s.frame(f, DARK);
+        s.frame(Rect::new(f.x + 1, f.y + 1, f.w - 2, f.h - 2), WHITE);
+    }
 }

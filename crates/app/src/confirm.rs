@@ -21,6 +21,8 @@ pub enum After {
     OpenRecent(usize),
     Clear,
     Depth(u32),
+    /// Picture ▸ Mode ▸ Indexed.
+    Indexed,
     /// Camera Move ▸ New: its frames replace the animation.
     CameraNew,
     /// A save to a format that loses something (`files::PendingSave`).
@@ -225,11 +227,29 @@ impl Dp {
                     down: None,
                 }
             }
+            After::Indexed => {
+                let n = self.n_colors;
+                let used = self.rgb_colors(n).len();
+                if used <= n {
+                    return self.proceed(after);
+                }
+                ConfirmReq {
+                    after,
+                    title: "Indexed Colors".into(),
+                    lines: vec![
+                        format!("The picture has more than {n} colors."),
+                        format!("They become the best {n}, and Undo can't"),
+                        "bring them back.".into(),
+                    ],
+                    buttons: vec![("Cancel", Choice::Cancel), ("Change", Choice::Go)],
+                    down: None,
+                }
+            }
             After::Depth(d) => {
                 let n = 1usize << d;
                 let lost = (0..self.n_frames())
                     .any(|i| self.frame(i).pixels.iter().any(|&p| p as usize >= n));
-                if d >= self.fmt.depth || !lost {
+                if d >= self.fmt.depth || !lost || self.rgb {
                     return self.proceed(after);
                 }
                 ConfirmReq {
@@ -257,6 +277,7 @@ impl Dp {
             After::OpenAnim => self.requests.push(Request::LoadAnim),
             After::Clear => self.clear_to_bg(),
             After::Depth(d) => self.set_depth(d),
+            After::Indexed => self.make_indexed(),
             After::CameraNew => self.camera_make(crate::camera::Make::New),
             After::OpenRecent(i) => self.open_recent(i),
             After::LossySave => {}

@@ -8,7 +8,7 @@ use crate::palette::{self, Rgb};
 
 /// The picture on a w by h canvas, its old pixel (x, y) now at
 /// (x + ox, y + oy); new area in `fill`.
-pub fn canvas_size(bm: &Bitmap, w: i32, h: i32, ox: i32, oy: i32, fill: u8) -> Bitmap {
+pub fn canvas_size(bm: &Bitmap, w: i32, h: i32, ox: i32, oy: i32, fill: crate::bitmap::Pixel) -> Bitmap {
     let mut out = Bitmap::new(w, h, fill);
     for y in 0..h {
         let sy = y - oy;
@@ -53,9 +53,9 @@ pub fn scale_sharp(bm: &Bitmap, w: i32, h: i32) -> Bitmap {
 }
 
 /// Scaled to w by h smoothly: colors blended (bilinear when growing,
-/// averaged when shrinking), then the nearest of the first n palette
-/// colors.
-pub fn scale_smooth(bm: &Bitmap, w: i32, h: i32, pal: &[Rgb], n: usize) -> Bitmap {
+/// averaged when shrinking), then the nearest of the palette's colors;
+/// with no palette (an RGB picture) the blended colors themselves.
+pub fn scale_smooth(bm: &Bitmap, w: i32, h: i32, pal: Option<&[Rgb]>) -> Bitmap {
     let mut out = Bitmap::new(w, h, 0);
     if bm.w == 0 || bm.h == 0 {
         return out;
@@ -64,7 +64,11 @@ pub fn scale_smooth(bm: &Bitmap, w: i32, h: i32, pal: &[Rgb], n: usize) -> Bitma
     // Samples a side within each new pixel: enough to cover the old ones.
     let (kx, ky) = (fx.ceil().max(1.0) as i32, fy.ceil().max(1.0) as i32);
     let rgb = |x: i32, y: i32| {
-        let c = pal[bm.get(x.clamp(0, bm.w - 1), y.clamp(0, bm.h - 1)) as usize];
+        let p = bm.get(x.clamp(0, bm.w - 1), y.clamp(0, bm.h - 1));
+        let c = match pal {
+            Some(pal) => pal.get(p as usize).copied().unwrap_or(0),
+            None => p & 0xffffff,
+        };
         [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32]
     };
     // A bilinear sample at old-picture coordinates (pixel centers at .5).
@@ -102,10 +106,11 @@ pub fn scale_smooth(bm: &Bitmap, w: i32, h: i32, pal: &[Rgb], n: usize) -> Bitma
                 (acc[1] / m).round() as u8,
                 (acc[2] / m).round() as u8,
             );
-            let idx = *cache
-                .entry(c)
-                .or_insert_with(|| palette::nearest(pal, n, c));
-            out.set(x, y, idx);
+            let px = match pal {
+                Some(pal) => *cache.entry(c).or_insert_with(|| palette::nearest(pal, pal.len(), c)) as crate::bitmap::Pixel,
+                None => c,
+            };
+            out.set(x, y, px);
         }
     }
     out

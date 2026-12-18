@@ -647,7 +647,7 @@ fn draw_fill(s: &mut Screen, dp: &Dp, f: &FillReq) {
                     (0..inner.w).map(move |x| {
                         let (sx, sy) = (x % bw, y % bh);
                         if p.mask.get((sy * bw + sx) as usize).copied().unwrap_or(false) {
-                            dp.colors[p.pict.get(sx, sy) as usize]
+                            dp.pixel_rgb(p.pict.get(sx, sy))
                         } else if (x / 6 + y / 6) % 2 == 0 {
                             0xffffff
                         } else {
