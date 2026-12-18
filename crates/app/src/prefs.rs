@@ -95,6 +95,7 @@ impl Dp {
             ("status_bar", self.status_showing),
             ("brush_at_pointer", self.paint_curs_on),
             ("pixel_grid", self.pixel_grid),
+            ("new_rgb", self.new_rgb),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
@@ -111,6 +112,7 @@ impl Dp {
         self.fast_fb = f("fast_feedback", self.fast_fb);
         self.paint_curs_on = f("brush_at_pointer", self.paint_curs_on);
         self.pixel_grid = f("pixel_grid", self.pixel_grid);
+        self.new_rgb = f("new_rgb", self.new_rgb);
         if f("tool_panel", self.cp_showing) != self.cp_showing {
             self.tog_both();
         }

@@ -123,7 +123,9 @@ A picture named on the command line is opened at start.
   off. The Amiga's display modes aren't emulated: these are only read.
 - **RGB pictures** (DeluxePaint V's 24-bit backing store): each picture
   is indexed (up to 256 palette colors, as on the Amiga) or RGB (any of
-  16.7 million), shown in the status bar; Picture ▸ Mode converts.
+  16.7 million), shown in the status bar; Picture ▸ Mode converts, and
+  File ▸ New ▸ Indexed / RGB chooses what New (and the first blank
+  picture at start) makes.
   Indexed to RGB loses nothing. RGB to Indexed keeps the palette if it
   holds every color, else makes the best palette of the picture's number
   of colors (Picture ▸ Colors), dithered as the preference says, and

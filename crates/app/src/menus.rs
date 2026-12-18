@@ -19,6 +19,8 @@ pub enum Cmd {
     Depth(u32),
     /// Picture ▸ Mode: false for indexed, true for RGB.
     PicMode(bool),
+    /// File ▸ New ▸ Indexed / RGB: the kind of picture New makes.
+    NewMode(bool),
     FillType,
     PaintCursor,
     Magnifier,
@@ -222,6 +224,7 @@ pub fn build() -> Vec<Menu> {
             item.sep = w == 0;
             item
         })
+        .chain([sep(it("Indexed", "", Cmd::NewMode(false))), it("RGB", "", Cmd::NewMode(true))])
         .collect();
     vec![
         Menu {

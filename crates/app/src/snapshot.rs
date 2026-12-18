@@ -41,6 +41,8 @@ fn cmd(name: &str) -> Option<Cmd> {
         "cycle" => Cmd::Cycle,
         "coords" => Cmd::PrefCoords,
         "new640" => Cmd::New(1),
+        "newrgb" => Cmd::NewMode(true),
+        "newindexed" => Cmd::NewMode(false),
         "quit" => Cmd::Quit,
         "move" => Cmd::Move,
         "camera" => Cmd::CameraMove,

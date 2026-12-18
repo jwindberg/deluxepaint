@@ -184,6 +184,8 @@ pub struct Dp {
     /// Flood fill's and the magic wand's tolerance in an RGB picture
     /// (Fill Type ▸ Tolerance, 0 to `rgbsel::MAX_TOLERANCE`).
     pub fill_tol: u8,
+    /// What File ▸ New makes: an RGB picture or an indexed one.
+    pub new_rgb: bool,
     pub canvas: Bitmap,
     pub undo: Bitmap,
     /// Animation: the frames, playing, the LightTable and the AnimBrush.
@@ -470,6 +472,7 @@ impl Dp {
             n_colors: n,
             rgb: false,
             fill_tol: 0,
+            new_rgb: false,
             canvas: Bitmap::new(w, h, 0),
             undo: Bitmap::new(w, h, 0),
             undo_extra: None,
@@ -1101,7 +1104,7 @@ impl Dp {
         let persp_on = self.persp_on;
         let (mag_on, pixel_grid) = (self.mag_on, self.pixel_grid);
         let anim_panel = self.anim.panel;
-        let dither = self.dither;
+        let (dither, new_rgb) = (self.dither, self.new_rgb);
         let lt = (
             self.anim.lt.on,
             self.anim.lt.dim,
@@ -1130,6 +1133,7 @@ impl Dp {
             }
             Some(Cmd::Depth(d)) => item.checked = d == depth,
             Some(Cmd::PicMode(m)) => item.checked = m == rgb,
+            Some(Cmd::NewMode(m)) => item.checked = m == new_rgb,
             Some(c) if rgb && rgb_unready(c) => item.enabled = false,
             Some(Cmd::PrefHandle) => item.checked = flags.0,
             Some(Cmd::PrefCoords) => item.checked = flags.1,
@@ -3837,6 +3841,7 @@ impl Dp {
         match c {
             Cmd::PicMode(true) => self.make_rgb(),
             Cmd::PicMode(false) => self.guarded(After::Indexed),
+            Cmd::NewMode(m) => self.new_rgb = m,
             Cmd::New(i) => self.guarded(After::New(i)),
             Cmd::Undo => self.undo(),
             Cmd::Redo => self.redo(),
@@ -4088,6 +4093,13 @@ impl Dp {
         self.abort_imode();
         let bg = self.ps.bg;
         self.resize_picture(w, h, bg);
+        // The kind File ▸ New ▸ Indexed / RGB chose (nothing to lose:
+        // the picture is one color).
+        if self.new_rgb {
+            self.make_rgb();
+        } else {
+            self.take_indexed();
+        }
         self.pic_path = None;
         self.anim.path = None;
         self.mark_saved();

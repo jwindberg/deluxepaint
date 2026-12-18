@@ -544,6 +544,10 @@ fn main() {
     }
     let mut dp = Dp::new(Format::new(depth), size.0, size.1);
     dp.apply_prefs(&prefs::Prefs::load());
+    if dp.new_rgb {
+        // The first blank picture is the kind File ▸ New makes.
+        dp.make_rgb();
+    }
     dp.find_fonts();
     dp.mark_saved();
     let event_loop = EventLoop::new().expect("starting the event loop");
