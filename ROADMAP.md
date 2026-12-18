@@ -15,7 +15,7 @@ the interface of a modern desktop paint program.
 | 5 | Colour mixer | Done |
 | 6 | Modern essentials and more formats | Done |
 | 7 | Fonts | Done |
-| 8 | Pattern and texture fills | Next |
+| 8 | Pattern and texture fills | Done |
 | 9 | Macros | Planned, low priority |
 | 10 | RGB (true-colour) pictures | Planned, low priority |
 
@@ -154,10 +154,24 @@ file formats.
 - Not shipped: the Kara fonts and DeluxePaint V's own font stay on the
   CD; the user adds their folder.
 
-### 8. Pattern and texture fills: next
+### 8. Pattern and texture fills: done
 
-DeluxePaint V's pattern and texture fills, with the CD's patterns and
-textures.
+- Done: Fill Type ▸ From Brush keeps the brush as the Pattern fill's
+  pattern, with a sample in the requester (DeluxePaint V). The CD's
+  `.PAT` files are ordinary IFF brushes.
+- Done: Effect ▸ Texture ▸ On, Load…, Invert, Free. The texture is tiled
+  over the canvas, and its levels thin every pixel painted, through the
+  same path as Translucency (`Texture` in the engine's `paint.rs`).
+- Done: Page Setup on the Mac, and paper size and orientation in its
+  print panel (the user's request; Linux's and Windows' dialogs have
+  them).
+- Not done: DeluxePaint V's Media libraries (Chalk, Felt Tip, Oil,
+  Watercolour). They are Amiga program code, not data, so there is
+  nothing to port without seeing them run; a later phase could imitate
+  them in an emulator session.
+- Done: the CD's 12 patterns and 51 textures ship in the library
+  (`assets/patterns`, `assets/textures`, the user's choice), and
+  Fill Type ▸ Load Pattern… and Texture ▸ Load… start there.
 
 ### 9. Macros: planned, low priority
 

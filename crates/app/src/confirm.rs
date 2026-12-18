@@ -27,6 +27,8 @@ pub enum After {
     LossySave,
     /// A colour font was chosen: take its colours (`fontreq.rs`).
     FontColors,
+    /// A pattern was loaded: take its colours (`files::load_pattern`).
+    PatternColors,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,7 +181,7 @@ impl Dp {
                     down: None,
                 }
             }
-            After::LossySave | After::FontColors => return,
+            After::LossySave | After::FontColors | After::PatternColors => return,
             After::CameraNew => {
                 if !self.modified() {
                     return self.proceed(after);
@@ -257,6 +259,11 @@ impl Dp {
             After::OpenRecent(i) => self.open_recent(i),
             After::LossySave => {}
             After::FontColors => self.use_font_colors(),
+            After::PatternColors => {
+                for (i, c) in self.pattern_colors.take().unwrap_or_default().into_iter().enumerate() {
+                    self.set_color(i, c);
+                }
+            }
         }
     }
 

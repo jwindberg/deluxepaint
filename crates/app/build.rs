@@ -1,4 +1,5 @@
-//! Compiles the library (assets/palettes, assets/brushes) into the
+//! Compiles the library (assets/palettes, brushes, animbrushes, patterns,
+//! textures) into the
 //! program, so that an installed copy can unpack it (`library.rs`), and
 //! gives the Windows executable its icon and version: the icon
 //! (`src/icon.rs`, the one the window shows) as a .ico with several sizes,
@@ -19,7 +20,7 @@ mod icon_files;
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
     let mut out = String::from("pub static FILES: &[(&str, &str, &[u8])] = &[\n");
-    for kind in ["palettes", "brushes", "animbrushes"] {
+    for kind in ["palettes", "brushes", "animbrushes", "patterns", "textures"] {
         let dir = root.join(kind);
         println!("cargo:rerun-if-changed={}", dir.display());
         let mut names: Vec<_> = std::fs::read_dir(&dir)

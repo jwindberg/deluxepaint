@@ -19,6 +19,10 @@ being added, following the DeluxePaint V manual
 - The Fill Type requester (Mode ▸ Fill Type…, Shift+F, or right-click the
   Fill tool or a filled shape). It fills solid, with the brush (stretched,
   wrapped line by line, or tiled as a pattern), or with a gradient through a
+  range. As in DeluxePaint V, From Brush keeps the current brush as the
+  Pattern fill's pattern, shown in the requester, so the brush is free
+  again. Load Pattern… opens one from a file (the library's patterns
+  folder holds DeluxePaint V's) and offers its colours. Gradients run through a
   range: horizontal, vertical, per line, along a line, circular, contours or
   a highlight. Gradients can be dithered with no dither, random noise, a
   fixed pattern or Floyd-Steinberg (Smooth). Line, Circular, Contours and
@@ -55,6 +59,14 @@ being added, following the DeluxePaint V manual
   - **Translucency** (Alt+T, Ctrl+T for the percentage): that much of the
     picture shows through new paint. Process and Translucency work on the
     picture as each stroke began, so a stroke doesn't build up over itself.
+  - **Texture** (DeluxePaint V): Load… takes any picture as a background
+    texture, tiled over the canvas, and turns it on. Paint, fills and shapes
+    then go on only as much as the texture lets them at each pixel, so a
+    canvas, paper or wood grain shows through. An IFF picture's pixel
+    values are the levels (its palette is ignored, as in DeluxePaint V);
+    other formats go by brightness. On toggles it (and loads one if there
+    is none), Invert swaps where paint goes, Free forgets it. The library's
+    textures folder holds DeluxePaint V's 51 textures.
   - **Perspective**: Do (keypad Enter) turns the brush in 3D around its
     handle. Keypad 7/8, 4/5 and 1/2 turn it about X, Y and Z (Shift: the angle
     step, 90° by default), 9, 6 and 3 straighten one axis, 0 resets, `.` sets
@@ -111,7 +123,9 @@ A picture named on the command line is opened at start.
   extension chooses.
 - **Printing** (File ▸ Print, Ctrl+P): the picture, fitted to the page,
   through the system's print dialog (on Linux, the desktop's print
-  service, xdg-desktop-portal). Save then keeps saving to that file in that format. When a
+  service, xdg-desktop-portal), which sets the paper size and
+  orientation. On a Mac, File ▸ Page Setup… (Ctrl+Shift+P) does too, and
+  until it's used each print turns the page to the picture's shape. Save then keeps saving to that file in that format. When a
   format loses something (the color-cycling ranges you set, or JPEG's exact
   colors, or WebP's and TIFF's palette order), the first save to that
   file says what and offers IFF instead. PNG, GIF, BMP, PCX and PBM keep

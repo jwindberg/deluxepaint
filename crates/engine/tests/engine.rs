@@ -1139,3 +1139,32 @@ mod amiga_fonts {
         assert!(a.pixels.iter().any(|&p| p > 1));
     }
 }
+
+mod texture {
+    use std::sync::Arc;
+
+    use dpaint_engine::Bitmap;
+    use dpaint_engine::paint::{PaintState, Texture};
+
+    #[test]
+    fn paint_goes_on_where_the_texture_takes_it() {
+        // Two stripes: value 0 takes no paint, value 1 (of one bitplane)
+        // all of it.
+        let tex = Bitmap { w: 2, h: 1, pixels: vec![0, 1] };
+        let mut ps = PaintState::new(32);
+        ps.fx.texture = Some(Arc::new(Texture::from_indexes(&tex, 1)));
+        let mut canvas = Bitmap::new(4, 1, 0);
+        for x in 0..4 {
+            ps.put(&mut canvas, x, 0, 1);
+        }
+        assert_eq!(canvas.pixels, vec![0, 1, 0, 1]);
+    }
+
+    #[test]
+    fn invert_swaps_the_stripes() {
+        let tex = Bitmap { w: 2, h: 1, pixels: vec![0, 1] };
+        let mut t = Texture::from_indexes(&tex, 1);
+        t.invert();
+        assert_eq!((t.at(0, 0), t.at(1, 0), t.at(2, 0)), (255, 0, 255));
+    }
+}

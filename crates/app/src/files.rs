@@ -19,8 +19,8 @@ use crate::requesters::Requester;
 
 const ILBM_EXT: [&str; 5] = ["iff", "ilbm", "lbm", "pic", "brush"];
 const IMAGE_EXT: [&str; 10] = ["png", "apng", "gif", "jpg", "jpeg", "bmp", "webp", "tif", "tiff", "pcx"];
-const ALL_PICTURES: [&str; 15] = [
-    "iff", "ilbm", "lbm", "pic", "brush", "png", "apng", "gif", "jpg", "jpeg", "bmp", "webp", "tif", "tiff", "pcx",
+const ALL_PICTURES: [&str; 16] = [
+    "iff", "ilbm", "lbm", "pic", "brush", "pat", "png", "apng", "gif", "jpg", "jpeg", "bmp", "webp", "tif", "tiff", "pcx",
 ];
 /// Save As's choices, IFF first.
 const SAVE_FORMATS: [(&str, &[&str]); 9] = [
@@ -780,6 +780,18 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
                 load_spare(dp, &p);
             }
         }
+        Request::LoadTexture => {
+            let start = library_file(dp.texture_path.as_ref(), "textures");
+            if let Some(p) = open_dialog("Load Texture", start.as_ref()) {
+                load_texture(dp, &p);
+            }
+        }
+        Request::LoadPattern => {
+            let start = library_file(dp.pattern_path.as_ref(), "patterns");
+            if let Some(p) = open_dialog("Load Pattern", start.as_ref()) {
+                load_pattern(dp, &p);
+            }
+        }
         Request::AddFontFolder => {
             let mut d = rfd::FileDialog::new().set_title("Add Font Folder");
             if let Some(last) = dp.font_dirs.last() {
@@ -796,4 +808,82 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
         Request::Quit => return true,
     }
     false
+}
+
+/// Effect ▸ Texture ▸ Load: any picture as the background texture. An IFF
+/// picture's pixel values are its levels, its palette ignored (DeluxePaint
+/// V); the other formats, which have no such order, go by brightness.
+pub fn load_texture(dp: &mut Dp, path: &Path) {
+    use dpaint_engine::paint::Texture;
+    let data = match std::fs::read(path) {
+        Ok(d) => d,
+        Err(e) => return dp.message(" Couldn't open the texture:", &e.to_string()),
+    };
+    let tex = if data.starts_with(b"FORM") {
+        iff::read_ilbm(&data).map(|i| Texture::from_indexes(&i.bitmap, i.depth)).map_err(|e| format!("{e:?}"))
+    } else {
+        formats::read(&data, true).map(|p| {
+            let level = p.frames[0]
+                .pixels
+                .iter()
+                .map(|&px| {
+                    let c = p.colors.get(px as usize).copied().unwrap_or(0);
+                    let (r, g, b) = ((c >> 16) & 255, (c >> 8) & 255, c & 255);
+                    ((r * 77 + g * 150 + b * 29) >> 8) as u8
+                })
+                .collect();
+            Texture { w: p.w.max(1), h: p.h.max(1), level }
+        })
+    };
+    match tex {
+        Ok(t) => {
+            dp.texture_path = Some(path.to_path_buf());
+            dp.texture = Some(std::sync::Arc::new(t));
+            dp.texture_on = true;
+            dp.sync_menus();
+        }
+        Err(e) => dp.message(" Couldn't open the texture:", &e),
+    }
+}
+
+/// Fill Type ▸ Load Pattern: a brush file as the Pattern fill's pattern,
+/// the brush itself left alone.
+/// Its colours, when they differ from the picture's, are offered as with
+/// a colour font.
+pub fn load_pattern(dp: &mut Dp, path: &Path) {
+    use crate::confirm::{After, Choice, ConfirmReq};
+    let Ok(Opened { ilbm, .. }) = read_picture(path, dp.dither) else {
+        return dp.message(" Couldn't Open file:", &file_name(path));
+    };
+    let xpc = if ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR { ilbm.transparent as u8 } else { dp.ps.bg };
+    // The Fill Type dialog's choices so far stand, with Pattern chosen.
+    if let Some(crate::requesters::Requester::Fill(f)) = &mut dp.requester {
+        f.set_style(dpaint_engine::filltype::FillStyle::Pattern);
+    }
+    crate::requesters::apply_open_fill(dp);
+    dp.fill_type.style = dpaint_engine::filltype::FillStyle::Pattern;
+    // Like a loaded brush, its colours limited to the picture's.
+    let mask = (dp.n_colors - 1) as u8;
+    let mut b = Brush::from_pict(ilbm.bitmap, xpc);
+    for p in b.pict.pixels.iter_mut() {
+        *p &= mask;
+    }
+    b.xpcolor &= mask;
+    b.remask();
+    dp.fill_pattern = Some(b);
+    dp.pattern_path = Some(path.to_path_buf());
+    let n = ilbm.colors.len().min(dp.n_colors);
+    if n > 0 && ilbm.colors[..n] != dp.colors[..n] {
+        dp.pattern_colors = Some(ilbm.colors[..n].to_vec());
+        dp.requester = Some(crate::requesters::Requester::Confirm(ConfirmReq {
+            after: After::PatternColors,
+            title: "Pattern".into(),
+            lines: vec![
+                format!("{} has its own colours.", file_name(path)),
+                format!("Use them for the picture's first {n} colours?"),
+            ],
+            buttons: vec![("Keep Colours", Choice::Cancel), ("Use Its Colours", Choice::Go)],
+            down: None,
+        }));
+    }
 }

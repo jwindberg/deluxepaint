@@ -9,7 +9,7 @@ use dpaint_engine::brush::{
     Brush, DOT_B, ROUND_B, SQUARE_B, USER_BRUSH, dot_b, pen_size, pen_type, round_b,
 };
 use dpaint_engine::cycle::{self, MAX_CYCLES, Range};
-use dpaint_engine::filltype::{self, FillSource, FillType, Span};
+use dpaint_engine::filltype::{self, FillSource, FillStyle, FillType, Span};
 use dpaint_engine::palette::{self, MAX_COLORS, Rgb};
 use dpaint_engine::symmetry::Symmetry;
 use std::sync::Arc;
@@ -163,6 +163,10 @@ pub enum Request {
     LoadSpare,
     /// Font ▸ Add Font Folder…
     AddFontFolder,
+    /// Effect ▸ Texture ▸ Load…
+    LoadTexture,
+    /// Fill Type ▸ Load Pattern…
+    LoadPattern,
     /// Save after the lossy-format warning (`files::PendingSave`).
     SavePending,
     /// Or save it as IFF instead.
@@ -271,6 +275,15 @@ pub struct Dp {
     pub font: crate::fonts::PaintFont,
     pub font_catalog: crate::fonts::Catalog,
     pub font_dirs: Vec<PathBuf>,
+    /// The Pattern fill's pattern (Fill Type ▸ From Brush).
+    pub fill_pattern: Option<Brush>,
+    /// Effect ▸ Texture: the background texture, and whether it's on.
+    pub texture: Option<std::sync::Arc<dpaint_engine::paint::Texture>>,
+    pub texture_on: bool,
+    pub texture_path: Option<PathBuf>,
+    pub pattern_path: Option<PathBuf>,
+    /// A loaded pattern's colours, while the user is asked about them.
+    pub pattern_colors: Option<Vec<u32>>,
     pub tgrid: (i32, i32),
     pub grorg: (i32, i32),
     pub siz: i32,
@@ -513,6 +526,12 @@ impl Dp {
             font: crate::fonts::PaintFont::builtin(),
             font_catalog: crate::fonts::Catalog::default(),
             font_dirs: Vec::new(),
+            fill_pattern: None,
+            texture: None,
+            texture_on: false,
+            texture_path: None,
+            pattern_path: None,
+            pattern_colors: None,
             tgrid: (8, 8),
             grorg: (0, 0),
             siz: 1,
@@ -966,6 +985,7 @@ impl Dp {
     pub fn sync_menus(&mut self) {
         let legal: Vec<bool> = (0..PaintMode::MENU.len()).map(|i| self.legal_mode(i)).collect();
         let user_mode = self.user_mode;
+        let (texture_on, has_texture) = (self.texture_on, self.texture.is_some());
         let fc = &self.font.choice;
         let font_flags = (fc.bold, fc.italic, fc.underline, fc.smooth, fc.kind == crate::fonts::Kind::Vector);
         let depth = self.fmt.depth;
@@ -1007,6 +1027,8 @@ impl Dp {
                 item.checked = i == user_mode;
                 item.enabled = legal[i];
             }
+            Some(Cmd::TextureOn) => item.checked = texture_on,
+            Some(Cmd::TextureInvert | Cmd::TextureFree) => item.enabled = has_texture,
             Some(Cmd::FontBold) => item.checked = font_flags.0,
             Some(Cmd::FontItalic) => item.checked = font_flags.1,
             Some(Cmd::FontUnderline) => item.checked = font_flags.2,
@@ -1600,6 +1622,9 @@ impl Dp {
         } else {
             brush
         };
+        // The Pattern fill's own pattern, when From Brush or Load Pattern
+        // made one.
+        let pattern = self.fill_pattern.clone().filter(|_| self.fill_type.style == FillStyle::Pattern);
         let c = Ctx {
             clip,
             brush: &brush,
@@ -1607,7 +1632,7 @@ impl Dp {
             xshft: self.fmt.xshft,
             yshft: self.fmt.yshft,
             was_shift: self.was_shift,
-            fill: Some(&self.fill_source(&brush, None)),
+            fill: Some(&self.fill_source(pattern.as_ref().unwrap_or(&brush), None)),
             spacing: self.spacing(),
             seed: self.rng | 1,
         };
@@ -1645,8 +1670,14 @@ impl Dp {
         }
     }
 
-    /// The brush Brush and Pattern fills use: the user's brush.
+    /// The brush Brush and Pattern fills use: the user's brush, or for
+    /// Pattern the pattern made with From Brush (DeluxePaint V).
     fn fill_brush(&self) -> Brush {
+        if self.fill_type.style == FillStyle::Pattern
+            && let Some(p) = &self.fill_pattern
+        {
+            return p.clone();
+        }
         self.brush.clone().unwrap_or_else(|| self.pen_brush.clone())
     }
 
@@ -1853,6 +1884,7 @@ impl Dp {
             process: self.process_on.then_some(self.process),
             translucency: if self.translucent_on { self.translucency } else { 0 },
             aa: self.aa,
+            texture: self.texture.clone().filter(|_| self.texture_on),
             base,
         };
     }
@@ -3445,6 +3477,7 @@ impl Dp {
                     'y' => self.command(Cmd::Redo),
                     'c' => self.command(Cmd::Copy),
                     'v' => self.command(Cmd::Paste),
+                    'p' if self.shift && cfg!(target_os = "macos") => self.command(Cmd::PageSetup),
                     'p' => self.command(Cmd::Print),
                     'o' => self.command(Cmd::Load),
                     's' if self.shift => self.command(Cmd::SaveAs),
@@ -3610,6 +3643,7 @@ impl Dp {
             Cmd::Redo => self.redo(),
             Cmd::Copy => self.copy_to_clipboard(),
             Cmd::Print => self.print(),
+            Cmd::PageSetup => self.page_setup(),
             Cmd::About => self.message(
                 &format!(" DeluxePaint {}", env!("CARGO_PKG_VERSION")),
                 "After Dan Silva's 1986 original for the Amiga",
@@ -3655,6 +3689,19 @@ impl Dp {
                 self.process_on = true;
             }
             Cmd::TranslucencyOn => self.translucent_on = !self.translucent_on,
+            // With no texture, On/Off loads one first (DeluxePaint V).
+            Cmd::TextureOn if self.texture.is_none() => self.requests.push(Request::LoadTexture),
+            Cmd::TextureOn => self.texture_on = !self.texture_on,
+            Cmd::TextureLoad => self.requests.push(Request::LoadTexture),
+            Cmd::TextureInvert => {
+                if let Some(t) = &mut self.texture {
+                    std::sync::Arc::make_mut(t).invert();
+                }
+            }
+            Cmd::TextureFree => {
+                self.texture = None;
+                self.texture_on = false;
+            }
             Cmd::TranslucencySettings => self.show_translucency(),
             Cmd::PerspDo => self.toggle_persp(),
             Cmd::PerspFill => self.persp_fill_screen(),

@@ -37,6 +37,13 @@ impl Dp {
             self.message(" Couldn't print:", &e);
         }
     }
+
+    /// File ▸ Page Setup (on a Mac, where apps have one): paper size and
+    /// orientation for the next print.
+    pub fn page_setup(&mut self) {
+        #[cfg(target_os = "macos")]
+        system::page_setup();
+    }
 }
 
 /// The picture scaled up by whole pixels (so it stays sharp wherever the
@@ -210,10 +217,30 @@ mod system {
 mod system {
     use objc2::rc::Retained;
     use objc2::{AnyThread, MainThreadMarker};
-    use objc2_app_kit::{NSImage, NSImageScaling, NSImageView, NSPrintInfo, NSPrintOperation, NSPrintingPaginationMode};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use objc2_app_kit::{
+        NSImage, NSImageScaling, NSImageView, NSPageLayout, NSPaperOrientation, NSPrintInfo, NSPrintOperation,
+        NSPrintPanelOptions, NSPrintingPaginationMode,
+    };
     use objc2_foundation::{NSCopying, NSData, NSPoint, NSRect, NSSize, NSString};
 
     use super::Page;
+
+    /// Whether the user has chosen a page in Page Setup: until then each
+    /// print turns the page to fit the picture's shape.
+    static CHOSEN: AtomicBool = AtomicBool::new(false);
+
+    pub fn page_setup() {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let info = NSPrintInfo::sharedPrintInfo();
+        // runModal returns NSModalResponseOK (1) for OK.
+        if NSPageLayout::pageLayout(mtm).runModalWithPrintInfo(&info) == 1 {
+            CHOSEN.store(true, Ordering::Relaxed);
+        }
+    }
 
     pub fn print(page: &Page) -> Result<(), String> {
         let mtm = MainThreadMarker::new().ok_or("not on the main thread")?;
@@ -224,15 +251,25 @@ mod system {
             let data = NSData::with_bytes(&png);
             let image: Retained<NSImage> =
                 NSImage::initWithData(NSImage::alloc(), &data).ok_or("the picture couldn't be made into an image")?;
-            let info = NSPrintInfo::sharedPrintInfo().copy();
+            let shared = NSPrintInfo::sharedPrintInfo();
+            if !CHOSEN.load(Ordering::Relaxed) {
+                shared.setOrientation(if page.w > page.h {
+                    NSPaperOrientation::Landscape
+                } else {
+                    NSPaperOrientation::Portrait
+                });
+            }
+            let info = shared.copy();
             info.setHorizontalPagination(NSPrintingPaginationMode::Fit);
             info.setVerticalPagination(NSPrintingPaginationMode::Fit);
             info.setHorizontallyCentered(true);
             info.setVerticallyCentered(true);
-            // The view fills the printable part of the page, the picture
-            // fitted within it.
+            // The view is big enough to fill the printable part of the
+            // page either way round: Fit pagination shrinks it to the page
+            // the user picks in the print panel.
             let area = info.imageablePageBounds();
-            let s = (area.size.width / page.w as f64).min(area.size.height / page.h as f64);
+            let side = area.size.width.max(area.size.height);
+            let s = side / page.w.max(page.h) as f64;
             let size = NSSize::new(page.w as f64 * s, page.h as f64 * s);
             image.setSize(size);
             let view = NSImageView::imageViewWithImage(&image, mtm);
@@ -240,6 +277,17 @@ mod system {
             view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
             let op = NSPrintOperation::printOperationWithView_printInfo(&view, &info);
             op.setJobTitle(Some(&NSString::from_str(&page.title)));
+            // Paper size and orientation in the panel itself, besides
+            // copies and preview.
+            let panel = op.printPanel();
+            panel.setOptions(
+                panel.options()
+                    | NSPrintPanelOptions::ShowsCopies
+                    | NSPrintPanelOptions::ShowsPaperSize
+                    | NSPrintPanelOptions::ShowsOrientation
+                    | NSPrintPanelOptions::ShowsScaling
+                    | NSPrintPanelOptions::ShowsPreview,
+            );
             op.runOperation();
         }
         Ok(())

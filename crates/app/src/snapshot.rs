@@ -16,6 +16,8 @@ use crate::screen::Screen;
 fn cmd(name: &str) -> Option<Cmd> {
     Some(match name {
         "about" => Cmd::About,
+        "textureon" => Cmd::TextureOn,
+        "textureinvert" => Cmd::TextureInvert,
         "choosefont" => Cmd::ChooseFont,
         "bold" => Cmd::FontBold,
         "italic" => Cmd::FontItalic,
@@ -231,6 +233,8 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             Some("library") => println!("library: {:?}", crate::library::folder(w[1])),
             Some("savepal") => crate::files::save_palette(&mut dp, std::path::Path::new(w[1])),
             Some("loadpal") => crate::files::load_palette(&mut dp, std::path::Path::new(w[1])),
+            Some("texture") => crate::files::load_texture(&mut dp, std::path::Path::new(w[1])),
+            Some("pattern") => crate::files::load_pattern(&mut dp, std::path::Path::new(w[1])),
             Some("loadbrush") => crate::files::load_brush(&mut dp, std::path::Path::new(w[1])),
             Some("loadanim") => crate::files::load_anim(&mut dp, std::path::Path::new(w[1])),
             Some("wheel") => dp.mw_scroll(n(1), n(2)),

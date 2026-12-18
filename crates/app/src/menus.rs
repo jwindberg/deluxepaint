@@ -39,7 +39,12 @@ pub enum Cmd {
     AntiAlias(u8),
     ProcessOn,
     Process(u8),
+    PageSetup,
     TranslucencyOn,
+    TextureOn,
+    TextureLoad,
+    TextureInvert,
+    TextureFree,
     TranslucencySettings,
     PerspDo,
     PerspFill,
@@ -218,10 +223,20 @@ pub fn build() -> Vec<Menu> {
                 sub("Open Recent", recent_items(&[])),
                 sep(it("Save", "Ctrl+S", Cmd::Save)),
                 it("Save As…", "Ctrl+Shift+S", Cmd::SaveAs),
-                sep(it("Print…", "Ctrl+P", Cmd::Print)),
+            ]
+            .into_iter()
+            // Macs have Page Setup; elsewhere the print dialog sets the page.
+            .chain(cfg!(target_os = "macos").then(|| sep(it("Page Setup…", "Ctrl+Shift+P", Cmd::PageSetup))))
+            .chain([
+                if cfg!(target_os = "macos") {
+                    it("Print…", "Ctrl+P", Cmd::Print)
+                } else {
+                    sep(it("Print…", "Ctrl+P", Cmd::Print))
+                },
                 sep(it("Dither Full-Color Pictures", "", Cmd::Dither)),
                 sep(it("Quit", "Ctrl+Q", Cmd::Quit)),
-            ],
+            ])
+            .collect(),
         },
         Menu {
             title: "Edit",
@@ -378,6 +393,15 @@ pub fn build() -> Vec<Menu> {
                     vec![
                         it("On", "Alt+T", Cmd::TranslucencyOn),
                         it("Settings…", "Ctrl+T", Cmd::TranslucencySettings),
+                    ],
+                ),
+                sub(
+                    "Texture",
+                    vec![
+                        it("On", "", Cmd::TextureOn),
+                        it("Load…", "", Cmd::TextureLoad),
+                        it("Invert", "", Cmd::TextureInvert),
+                        it("Free", "", Cmd::TextureFree),
                     ],
                 ),
                 sub(

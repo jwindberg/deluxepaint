@@ -42,6 +42,12 @@ pub struct FillReq {
     drag: bool,
 }
 
+impl FillReq {
+    pub fn set_style(&mut self, style: FillStyle) {
+        self.fill.style = style;
+    }
+}
+
 pub struct SymReq {
     x: i32,
     y: i32,
@@ -100,7 +106,11 @@ fn stencil_buttons(n: usize) -> [(&'static str, Rect); 4] {
 }
 
 // The Fill Type dialog's layout.
-const FILL_W: i32 = 444;
+const FILL_W: i32 = 600;
+/// The pattern's sample and its From Brush button.
+const FILL_PAT: Rect = Rect { x: 458, y: 70, w: 124, h: 110 };
+const FILL_FROM: Rect = Rect { x: 458, y: 186, w: 124, h: 24 };
+const FILL_LOADPAT: Rect = Rect { x: 458, y: 216, w: 124, h: 24 };
 const FILL_H: i32 = 356;
 const FILL_STYLES: [(&str, FillStyle); 4] = [
     ("Solid", FillStyle::Solid),
@@ -419,6 +429,13 @@ pub fn mouse(dp: &mut Dp, why: Why, _but: u8, x: i32, y: i32) {
                         f.range = i;
                     } else if let Some(i) = (0..4).find(|&i| dither_rect(i).contains(lx, ly)) {
                         f.fill.dither = DITHERS[i].1;
+                    } else if FILL_FROM.contains(lx, ly) {
+                        if let Some(b) = &dp.brush {
+                            dp.fill_pattern = Some(b.clone());
+                            f.fill.style = FillStyle::Pattern;
+                        }
+                    } else if FILL_LOADPAT.contains(lx, ly) {
+                        dp.requests.push(crate::dp::Request::LoadPattern);
                     } else if FILL_CANCEL.contains(lx, ly) {
                         keep = false;
                     } else if FILL_OK.contains(lx, ly) {
@@ -542,6 +559,14 @@ fn set_random(f: &mut FillReq, lx: i32) {
     f.fill.random = v.clamp(1, 10) as u8;
 }
 
+/// Takes the open Fill Type dialog's choices, if it is open.
+pub fn apply_open_fill(dp: &mut Dp) {
+    if let Some(Requester::Fill(f)) = &dp.requester {
+        let f = *f;
+        apply_fill(dp, &f);
+    }
+}
+
 fn apply_fill(dp: &mut Dp, f: &FillReq) {
     dp.fill_type = f.fill;
     dp.set_cur_range(f.range);
@@ -603,10 +628,48 @@ fn draw_fill(s: &mut Screen, dp: &Dp, f: &FillReq) {
         FillStyle::Range(g) if g.needs_direction() => {
             "After drawing the shape, click to set the direction"
         }
-        FillStyle::Brush | FillStyle::Wrap | FillStyle::Pattern => "Fills with the current brush",
+        FillStyle::Brush | FillStyle::Wrap => "Fills with the current brush",
+        FillStyle::Pattern if dp.fill_pattern.is_none() => "Pick up a brush and click From Brush",
+        FillStyle::Pattern => "Fills with the pattern, tiled",
         _ => "",
     };
     s.text(hint, r.x + 18, r.y + 306, DISABLED);
+    // The pattern: a sample of it tiled, and From Brush.
+    s.text("Pattern", r.x + FILL_PAT.x, r.y + 60, TEXT);
+    let pr = at(FILL_PAT);
+    s.fill_rect(pr, WHITE);
+    match &dp.fill_pattern {
+        Some(p) => {
+            let (bw, bh) = (p.w().max(1), p.h().max(1));
+            let inner = Rect::new(pr.x + 1, pr.y + 1, pr.w - 2, pr.h - 2);
+            let px = (0..inner.h)
+                .flat_map(|y| {
+                    (0..inner.w).map(move |x| {
+                        let (sx, sy) = (x % bw, y % bh);
+                        if p.mask.get((sy * bw + sx) as usize).copied().unwrap_or(false) {
+                            dp.colors[p.pict.get(sx, sy) as usize]
+                        } else if (x / 6 + y / 6) % 2 == 0 {
+                            0xffffff
+                        } else {
+                            0xdddddd
+                        }
+                    })
+                })
+                .collect();
+            s.picture(inner, px);
+        }
+        None => s.text_in("No pattern", pr, DISABLED),
+    }
+    s.frame(pr, BORDER);
+    if dp.brush.is_some() {
+        button(s, "From Brush", at(FILL_FROM), false, false);
+    } else {
+        let fr = at(FILL_FROM);
+        s.fill_rect(fr, BUTTON);
+        s.frame(fr, BORDER);
+        s.text_in("From Brush", fr, DISABLED);
+    }
+    button(s, "Load Pattern…", at(FILL_LOADPAT), false, false);
     button(s, "Cancel", at(FILL_CANCEL), false, false);
     button(s, "OK", at(FILL_OK), false, true);
 }

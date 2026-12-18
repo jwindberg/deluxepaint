@@ -133,6 +133,38 @@ pub enum AntiAlias {
     High,
 }
 
+/// A background texture (DeluxePaint V's Effect ▸ Texture): a picture
+/// tiled over the canvas whose levels say how much paint each pixel takes,
+/// 0 none to 255 all of it.
+#[derive(Clone, Debug)]
+pub struct Texture {
+    pub w: i32,
+    pub h: i32,
+    pub level: Vec<u8>,
+}
+
+impl Texture {
+    /// From a picture's pixel values, its palette ignored (as DeluxePaint V
+    /// read textures): value 0 takes no paint, the highest value all of it.
+    pub fn from_indexes(bm: &Bitmap, depth: u8) -> Texture {
+        let top = ((1u32 << depth.clamp(1, 8)) - 1).max(1);
+        let level = bm.pixels.iter().map(|&p| ((p as u32).min(top) * 255 / top) as u8).collect();
+        Texture { w: bm.w.max(1), h: bm.h.max(1), level }
+    }
+
+    /// Effect ▸ Texture ▸ Invert.
+    pub fn invert(&mut self) {
+        for l in &mut self.level {
+            *l = 255 - *l;
+        }
+    }
+
+    /// The level at a canvas pixel, the texture repeating from the corner.
+    pub fn at(&self, x: i32, y: i32) -> u8 {
+        self.level[(y.rem_euclid(self.h) * self.w + x.rem_euclid(self.w)) as usize]
+    }
+}
+
 /// The Effect menu: what happens to every pixel the paint modes lay down.
 #[derive(Clone, Debug, Default)]
 pub struct Effects {
@@ -145,6 +177,8 @@ pub struct Effects {
     /// How much of the picture shows through new paint, 0 to 100 percent.
     pub translucency: u8,
     pub aa: AntiAlias,
+    /// The background texture, when on.
+    pub texture: Option<Arc<Texture>>,
     /// The picture as the stroke began: Process and Translucency blend
     /// with this, so a stroke doesn't build up over itself.
     pub base: Option<Arc<Bitmap>>,
@@ -158,11 +192,13 @@ impl Effects {
             || self.process.is_some()
             || self.translucency > 0
             || self.aa != AntiAlias::None
+            || self.texture.is_some()
     }
 
-    /// Whether Process or Translucency blend paint with the picture.
+    /// Whether Process, Translucency or a texture blend paint with the
+    /// picture.
     pub fn blends(&self) -> bool {
-        self.process.is_some() || self.translucency > 0
+        self.process.is_some() || self.translucency > 0 || self.texture.is_some()
     }
 }
 
@@ -296,7 +332,8 @@ impl PaintState {
                 Some(b) if b.in_bounds(x, y) => b.get(x, y),
                 _ => canvas.get(x, y),
             };
-            self.blend_paint(old, c)
+            let level = self.fx.texture.as_ref().map_or(255, |t| t.at(x, y));
+            self.blend_textured(old, c, level)
         } else {
             c
         };
@@ -326,6 +363,11 @@ impl PaintState {
     /// Paint color `c` landing on color `old`, through Process and then
     /// Translucency.
     pub fn blend_paint(&self, old: u8, c: u8) -> u8 {
+        self.blend_textured(old, c, 255)
+    }
+
+    /// As `blend_paint`, the paint thinned to `level` / 255 by a texture.
+    pub fn blend_textured(&self, old: u8, c: u8, level: u8) -> u8 {
         let (o, mut n) = (self.rgb_of(old), self.rgb_of(c));
         if let Some(p) = self.fx.process {
             let (ho, hn) = (palette::rgb_to_hsv(o), palette::rgb_to_hsv(n));
@@ -340,9 +382,12 @@ impl PaintState {
             };
             n = palette::hsv_to_rgb(hsv);
         }
+        // How much of the paint goes on, out of 100 × 255: what
+        // Translucency lets through, times the texture's level.
         let t = self.fx.translucency.min(100) as u32;
-        if t > 0 {
-            n = lerp_rgb(n, o, t, 100);
+        let on = (100 - t) * level as u32;
+        if on < 100 * 255 {
+            n = lerp_rgb(n, o, 100 * 255 - on, 100 * 255);
         }
         if n == self.rgb_of(c) {
             c
