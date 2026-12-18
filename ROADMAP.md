@@ -16,8 +16,8 @@ the interface of a modern desktop paint program.
 | 6 | Modern essentials and more formats | Done |
 | 7 | Fonts | Done |
 | 8 | Pattern and texture fills | Done |
-| 9 | Macros | Planned, low priority |
-| 10 | RGB (true-colour) pictures | Planned, low priority |
+| 9 | RGB (true-colour) pictures | Next |
+| 10 | Macros | Planned |
 
 ### 1. Painting core: done
 
@@ -171,18 +171,10 @@ file formats.
   (`assets/patterns`, `assets/textures`, the user's choice), and
   Fill Type ▸ Load Pattern… and Texture ▸ Load… start there.
 
-### 9. Macros: planned, low priority
+### 9. RGB (true-colour) pictures: next
 
-The user put these behind the other phases (2026-12-17).
-
-
-DeluxePaint V's macros were ARexx scripts; this needs its own
-equivalent.
-
-### 10. RGB (true-colour) pictures: planned, low priority
-
-Deprioritized by the user (2026-12-17): last, if at all.
-
+Moved ahead of macros by the user (2026-12-18), as worth more to a
+modern paint program.
 
 Each picture is either indexed (up to 256 palette colours, as now) or
 RGB (any of 16.7 million colours), chosen per picture, as in GIMP's and
@@ -194,9 +186,29 @@ Aseprite's colour modes, with conversion both ways.
   smooth blending, soft and anti-aliased edges. The palette becomes a set
   of swatches; features built on palette numbers (cycling, ranges,
   stencils by colour) get RGB meanings or are unavailable.
-- Every painting operation (fills, smear, blend, anti-alias, brushes,
-  translucency, undo, the file formats) gets an RGB version. This is
-  DeluxePaint V's 24-bit backing store, done the modern way.
+- This is DeluxePaint V's 24-bit backing store, done the modern way.
+
+In stages, each usable on its own:
+
+1. RGB pictures: open full-colour files without dithering, show, save
+   and convert both ways (Picture ▸ Mode ▸ Indexed / RGB); painting with
+   solid colour, the shapes and undo.
+2. Brushes picked up and painted in full colour; fills and gradients;
+   the blending effects (Translucency, Process, textures and media,
+   Anti-alias) and Smooth, Blend and Smear blending freely.
+3. Everything else given an RGB meaning or greyed with a reason: colour
+   cycling, Shade and Range, stencils by colour, frame palettes, the
+   animation and AnimBrush paths.
+
+### 10. Macros: planned
+
+After RGB (the user, 2026-12-18). DeluxePaint V's macros were ARexx
+scripts, and there is no ARexx, nor one scripting language on every
+platform. The plan: a recorder, not a language. Record Macro writes the
+menu choices, keys and mouse actions in the command format the snapshot
+scripts already use (plain text, editable); macros are assigned to
+function keys, saved, loaded and played, as in DeluxePaint V. An
+embedded language could be added on top later if wanted.
 
 ## Not scheduled
 
