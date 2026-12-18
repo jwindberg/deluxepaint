@@ -11,6 +11,7 @@ mod draw;
 mod files;
 mod library;
 mod anim;
+mod camera;
 mod confirm;
 mod forms;
 mod icons;

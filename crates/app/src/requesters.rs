@@ -82,6 +82,8 @@ pub enum Requester {
     Confirm(crate::confirm::ConfirmReq),
     /// Anim ▸ Move (`movereq.rs`).
     Move(Box<crate::movereq::MoveReq>),
+    /// Anim ▸ Camera Move (`camera.rs`).
+    Camera(Box<crate::camera::CamReq>),
 }
 
 /// The Make Stencil requester: the colors to protect.
@@ -416,6 +418,7 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
         }
         Some(Requester::Confirm(c)) => crate::confirm::draw(s, dp, c),
         Some(Requester::Move(m)) => crate::movereq::draw(s, dp, m),
+        Some(Requester::Camera(c)) => crate::camera::draw(s, c),
         Some(Requester::Message(a, b)) => {
             let r = message_rect(dp, a, b);
             window(s, r, "DeluxePaint");
@@ -791,6 +794,7 @@ pub fn mouse(dp: &mut Dp, why: Why, _but: u8, x: i32, y: i32) {
             }
         }
         Requester::Move(m) => keep = crate::movereq::mouse(dp, m, why, x, y),
+        Requester::Camera(c) => keep = crate::camera::mouse(dp, c, why, x, y),
         Requester::Confirm(c) => {
             if let Some(choice) = crate::confirm::mouse(dp, c, why, x, y) {
                 let after = c.after;
@@ -829,6 +833,13 @@ pub fn key(dp: &mut Dp, k: &Key) {
         let Some(Requester::Move(mut m)) = dp.requester.take() else { return };
         if crate::movereq::key(dp, &mut m, k) {
             dp.requester = Some(Requester::Move(m));
+        }
+        return;
+    }
+    if let Some(Requester::Camera(_)) = &dp.requester {
+        let Some(Requester::Camera(mut c)) = dp.requester.take() else { return };
+        if crate::camera::key(dp, &mut c, k) {
+            dp.requester = Some(Requester::Camera(c));
         }
         return;
     }
@@ -906,7 +917,7 @@ pub fn key(dp: &mut Dp, k: &Key) {
             Key::Esc => dp.requester = None,
             _ => {}
         },
-        Requester::Move(_) => {}
+        Requester::Move(_) | Requester::Camera(_) => {}
         Requester::Confirm(c) => {
             if let Some(choice) = crate::confirm::key(c, k) {
                 let after = c.after;

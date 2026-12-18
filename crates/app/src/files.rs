@@ -356,6 +356,29 @@ fn save_anim_brush(dp: &mut Dp, path: &Path) {
     }
 }
 
+/// Picture ▸ Spare Page ▸ Open into Spare: a picture of any size on the
+/// spare page (for Camera Move), its colors matched to the palette.
+pub fn load_spare(dp: &mut Dp, path: &Path) {
+    match read_picture(path, &dp.colors, dp.n_colors) {
+        Ok(ilbm) => {
+            let mut bm = ilbm.bitmap;
+            let pal = &dp.colors[..dp.n_colors];
+            // Its own colors, each to the nearest of ours.
+            let map: Vec<u8> = (0..256)
+                .map(|i| match ilbm.colors.get(i) {
+                    Some(&c) => palette::nearest(pal, dp.n_colors, c),
+                    None => (i % dp.n_colors) as u8,
+                })
+                .collect();
+            for p in bm.pixels.iter_mut() {
+                *p = map[*p as usize];
+            }
+            dp.set_spare(bm);
+        }
+        Err(_) => dp.message(" Couldn't Open file:", &file_name(path)),
+    }
+}
+
 /// Opens a picture: from the command line or the Load dialog.
 pub fn load_picture(dp: &mut Dp, path: &Path) {
     match read_picture(path, &dp.colors, dp.n_colors) {
@@ -536,6 +559,36 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
                 if std::fs::write(&p, data).is_err() {
                     dp.message(" Couldn't Save to file:", &file_name(&p));
                 }
+            }
+        }
+        Request::LoadCamera | Request::SaveCamera => {
+            let start = library_file(None, "moves");
+            if req == Request::LoadCamera {
+                let mut d = rfd::FileDialog::new()
+                    .set_title("Load Camera Move")
+                    .add_filter("Camera moves", &["cmove"])
+                    .add_filter("All files", &["*"]);
+                if let Some(dir) = start.as_ref().and_then(|p| p.parent()) {
+                    d = d.set_directory(dir);
+                }
+                if let Some(p) = d.pick_file() {
+                    match std::fs::read(&p).ok().and_then(|d| crate::camera::read_camera(&d)) {
+                        Some(s) => dp.load_camera(s),
+                        None => dp.message(" Not a camera move file:", &file_name(&p)),
+                    }
+                }
+            } else if let Some(p) =
+                save_dialog_in("Save Camera Move", None, "untitled.cmove", &["cmove"], Some("moves"))
+            {
+                let data = crate::camera::write_camera(&dp.anim.cam.settings);
+                if std::fs::write(&p, data).is_err() {
+                    dp.message(" Couldn't Save to file:", &file_name(&p));
+                }
+            }
+        }
+        Request::LoadSpare => {
+            if let Some(p) = open_dialog("Open into Spare", dp.pic_path.as_ref()) {
+                load_spare(dp, &p);
             }
         }
         Request::Quit => return true,

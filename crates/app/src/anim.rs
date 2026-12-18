@@ -160,6 +160,8 @@ pub struct AnimState {
     pub strip_down: Option<(Option<crate::strip::Btn>, u8)>,
     /// Anim ▸ Move.
     pub mv: crate::movereq::MoveState,
+    /// Anim ▸ Camera Move.
+    pub cam: crate::camera::CamState,
 }
 
 impl Default for AnimState {
@@ -181,6 +183,7 @@ impl Default for AnimState {
             brush_path: None,
             strip_down: None,
             mv: Default::default(),
+            cam: Default::default(),
         }
     }
 }
@@ -297,6 +300,27 @@ impl Dp {
         let n = self.n_frames();
         self.anim.range = (0, n - 1);
         self.anim.panel = true;
+    }
+
+    /// New frames put in at index `at` (0 to the frame count); the first
+    /// of them becomes current.
+    pub fn insert_frames(&mut self, at: usize, frames: Vec<Bitmap>) {
+        if frames.is_empty() {
+            return;
+        }
+        let at = at.min(self.n_frames());
+        let k = frames.len();
+        if at <= self.anim.cur {
+            self.anim.cur += k;
+        }
+        for (i, f) in frames.into_iter().enumerate() {
+            self.anim.frames.insert(at + i, f);
+        }
+        let n = self.n_frames();
+        self.anim.range = (0, n - 1);
+        self.anim.panel = true;
+        self.fix_mag();
+        self.go_frame(at);
     }
 
     /// Frames ▸ Add: k copies of the current frame after it; the last
@@ -566,7 +590,10 @@ impl Dp {
     /// range).
     pub fn layer_frame(&self, l: &Layer) -> Option<&Bitmap> {
         if l.offset == 0 {
-            return self.spare.as_ref();
+            return self
+                .spare
+                .as_ref()
+                .filter(|s| s.w == self.canvas.w && s.h == self.canvas.h);
         }
         let n = self.n_frames() as i32;
         if n < 2 {

@@ -19,6 +19,8 @@ pub enum After {
     OpenAnim,
     Clear,
     Depth(u32),
+    /// Camera Move ▸ New: its frames replace the animation.
+    CameraNew,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +172,26 @@ impl Dp {
                     down: None,
                 }
             }
+            After::CameraNew => {
+                if !self.modified() {
+                    return self.proceed(after);
+                }
+                let n = self.n_frames();
+                ConfirmReq {
+                    after,
+                    title: "Replace Animation".into(),
+                    lines: vec![
+                        format!(
+                            "Are you sure you want to replace the {}?",
+                            if n > 1 { format!("{n} frames") } else { "picture".into() }
+                        ),
+                        "The camera move's frames take their place,".into(),
+                        "and Undo can't bring them back.".into(),
+                    ],
+                    buttons: vec![("Cancel", Choice::Cancel), ("Replace", Choice::Go)],
+                    down: None,
+                }
+            }
             After::Clear => {
                 let bg = self.ps.bg;
                 if self.canvas.pixels.iter().all(|&p| p == bg) {
@@ -223,6 +245,7 @@ impl Dp {
             After::OpenAnim => self.requests.push(Request::LoadAnim),
             After::Clear => self.clear_to_bg(),
             After::Depth(d) => self.set_depth(d),
+            After::CameraNew => self.camera_make(crate::camera::Make::New),
         }
     }
 

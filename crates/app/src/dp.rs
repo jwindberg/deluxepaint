@@ -154,6 +154,10 @@ pub enum Request {
     SaveThen(crate::confirm::After),
     LoadMove,
     SaveMove,
+    LoadCamera,
+    SaveCamera,
+    /// Picture ▸ Spare Page ▸ Open into Spare.
+    LoadSpare,
     Quit,
 }
 
@@ -1289,6 +1293,17 @@ impl Dp {
 
     pub fn swap_spare(&mut self) {
         self.alloc_spare();
+        if let Some(sp) = &self.spare
+            && (sp.w != self.canvas.w || sp.h != self.canvas.h)
+            && self.n_frames() > 1
+        {
+            let (w, h) = (sp.w, sp.h);
+            self.message(
+                &format!(" The spare page is {w} × {h}, not the animation's size."),
+                "Camera Move can film it; it can't be swapped in.",
+            );
+            return;
+        }
         self.undo_save();
         self.kill_ccyc();
         if let Some(sp) = self.spare.as_mut() {
@@ -1323,12 +1338,26 @@ impl Dp {
             return;
         };
         let (sxpc, xpc) = (self.spare_xpc, self.ps.bg);
-        for (d, &s) in self.canvas.pixels.iter_mut().zip(&sp.pixels) {
-            let take = if in_front { s != sxpc } else { *d == xpc };
-            if take {
-                *d = s;
+        // Corner to corner, where a larger spare page and the picture meet.
+        let (w, h) = (self.canvas.w.min(sp.w), self.canvas.h.min(sp.h));
+        for y in 0..h {
+            for x in 0..w {
+                let s = sp.pixels[(y * sp.w + x) as usize];
+                let d = &mut self.canvas.pixels[(y * self.canvas.w + x) as usize];
+                let take = if in_front { s != sxpc } else { *d == xpc };
+                if take {
+                    *d = s;
+                }
             }
         }
+    }
+
+    /// A picture on the spare page (any size: Camera Move films it).
+    pub fn set_spare(&mut self, bm: Bitmap) {
+        self.spare = Some(bm);
+        self.spare_xpc = self.ps.bg;
+        self.new_spare = false;
+        self.ps.rub = None;
     }
 
     // ------------------------------------------------------------------
@@ -1442,7 +1471,18 @@ impl Dp {
         let cols = self.colors;
         self.ps.set_palette(&cols[..self.n_colors]);
         if self.ps.mode == PaintMode::Rubthru && self.ps.rub.is_none() {
-            self.ps.rub = self.spare.as_ref().map(|s| std::sync::Arc::new(s.clone()));
+            // Rubthru shows the spare page where it lines up with the
+            // picture.
+            let (w, h) = (self.canvas.w, self.canvas.h);
+            self.ps.rub = self.spare.as_ref().map(|s| {
+                let mut r = Bitmap::new(w, h, self.spare_xpc);
+                for y in 0..h.min(s.h) {
+                    for x in 0..w.min(s.w) {
+                        r.pixels[(y * w + x) as usize] = s.pixels[(y * s.w + x) as usize];
+                    }
+                }
+                std::sync::Arc::new(r)
+            });
         }
     }
 
@@ -3390,6 +3430,7 @@ impl Dp {
                 'K' => self.guarded(After::Clear),
                 'm' => self.toggle_mag(),
                 'M' => self.show_move(),
+                'N' => self.show_camera(),
                 'n' => self.center_point(mx, my),
                 'p' => self.show_palette(),
                 'q' => self.new_imode(IMode::Curve1),
@@ -3507,6 +3548,8 @@ impl Dp {
             Cmd::CanvasSize => self.show_canvas_size(),
             Cmd::AnimLoad => self.guarded(After::OpenAnim),
             Cmd::Move => self.show_move(),
+            Cmd::CameraMove => self.show_camera(),
+            Cmd::LoadSpare => self.requests.push(Request::LoadSpare),
             Cmd::AnimSave => self.requests.push(Request::SaveAnim),
             Cmd::FrameCount => self.show_anim_form(FormKind::FrameCount),
             Cmd::AddFrames => self.show_anim_form(FormKind::AddFrames),

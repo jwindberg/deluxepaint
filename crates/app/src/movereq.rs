@@ -662,6 +662,9 @@ impl Dp {
     // ---- Preview and Adjust ----
 
     pub fn move_tick(&mut self) {
+        if self.anim.cam.show.is_some() {
+            return self.cam_tick();
+        }
         let fps = self.anim.fps.max(1);
         let back = if let Some(Show::Preview { poses, i, ticks, .. }) = &mut self.anim.mv.show {
             *ticks += 1;
@@ -679,8 +682,9 @@ impl Dp {
         }
     }
 
+    /// Move's or Camera Move's Preview or Adjust is up.
     pub fn move_showing(&self) -> bool {
-        self.anim.mv.show.is_some()
+        self.anim.mv.show.is_some() || self.anim.cam.show.is_some()
     }
 
     /// Back to the dialog from Preview or Adjust; `accept` keeps an
@@ -710,6 +714,9 @@ impl Dp {
 
     /// The mouse while previewing or adjusting.
     pub fn move_mouse(&mut self, why: Why, x: i32, y: i32) {
+        if self.anim.cam.show.is_some() {
+            return self.cam_mouse(why, x, y);
+        }
         let Some(pane) = self.pane_at(x, y).or(Some(self.cur_pane)) else { return };
         let p = self.to_canvas(pane, x, y);
         let ctrl = self.ctrl;
@@ -749,6 +756,9 @@ impl Dp {
     /// Keys while previewing or adjusting: Return accepts, Escape cancels,
     /// the keypad turns the brush as in Perspective.
     pub fn move_key(&mut self, k: Key) {
+        if self.anim.cam.show.is_some() {
+            return self.cam_key(k);
+        }
         if matches!(self.anim.mv.show, Some(Show::Preview { .. })) {
             if matches!(k, Key::Esc | Key::Char(' ') | Key::Return | Key::Pad('\n')) {
                 self.end_show(false);
@@ -791,6 +801,9 @@ impl Dp {
 
     /// The status bar's words while previewing or adjusting.
     pub fn move_hint(&self) -> Option<&'static str> {
+        if self.anim.cam.show.is_some() {
+            return self.cam_hint();
+        }
         match &self.anim.mv.show {
             Some(Show::Preview { .. }) => Some("Preview: click or press Space to stop"),
             Some(Show::Adjust { req, .. }) => Some(if req.s.key == 0 {

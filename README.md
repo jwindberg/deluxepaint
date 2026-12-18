@@ -128,6 +128,18 @@ BMP images load remapped to the current palette.
   plane. Go Back returns to the last stamp, Zero clears the numbers, and
   Load… and Save… read and write DeluxePaint V's Move files. Undo undoes
   only the last frame's stamp.
+- **Camera Move** (Anim ▸ Camera Move…, `Shift+N`): frames filmed by a
+  camera moving over the spare page, which can be larger than the picture
+  (Picture ▸ Spare Page ▸ Open into Spare… puts any picture there, its
+  colors matched to the palette): scrolling backgrounds and zooms. Distance
+  X, Y and Z (positive Z zooms in), Count, Slow out and Slow in, Cyclic,
+  Go from or Come to, and Wrap, which repeats the page past its edges.
+  Start and End with Adjust… show the whole spare page with the camera's
+  box to drag (Ctrl+drag zooms, `.` centers it on the pointer, `0` back to
+  full size). New replaces the animation with the camera's frames (asking
+  first); Before and After insert them around the current frame. Camera
+  moves save in this program's own format (`.cmove`): DeluxePaint V's
+  layout isn't known.
 - **AnimBrushes**: Anim ▸ AnimBrush ▸ Pick Up takes the same box from
   several frames as the cels of one brush, which steps through them as you
   paint (Settings: forward, backward or ping-pong, the duration, the
@@ -212,6 +224,7 @@ BMP images load remapped to the current palette.
   - `draw.rs`: painting operations and XOR feedback
   - `panel.rs`: the control panel
   - `movereq.rs`: the Move requester, its Preview and Adjust
+  - `camera.rs`: Camera Move
   - `anim.rs`, `strip.rs`: animation frames, playing, the LightTable and
     AnimBrushes; the animation strip
   - `icons.rs`: the panel's pen and tool icons, small SVG drawings rendered

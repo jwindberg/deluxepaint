@@ -25,6 +25,7 @@ fn cmd(name: &str) -> Option<Cmd> {
         "new640" => Cmd::New(1),
         "quit" => Cmd::Quit,
         "move" => Cmd::Move,
+        "camera" => Cmd::CameraMove,
         "clear" => Cmd::Clear,
         "new1920" => Cmd::New(5),
         "depth8" => Cmd::Depth(8),
@@ -139,6 +140,22 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
                             _ => crate::movereq::Record::Forward,
                         }
                     }
+                    _ => {}
+                }
+            }
+            Some("loadpic") => crate::files::load_picture(&mut dp, std::path::Path::new(w[1])),
+            Some("newpic") => dp.new_picture(n(1), n(2)),
+            Some("loadspare") => crate::files::load_spare(&mut dp, std::path::Path::new(w[1])),
+            Some("cam") => {
+                let s = &mut dp.anim.cam.settings;
+                let f = |i: usize| w.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+                match w.get(1).copied() {
+                    Some("dist") => s.dist = [f(2), f(3), f(4)],
+                    Some("count") => s.count = f(2) as usize,
+                    Some("wrap") => s.wrap = f(2) != 0.0,
+                    Some("cyclic") => s.cyclic = f(2) != 0.0,
+                    Some("new") => dp.camera_make(crate::camera::Make::New),
+                    Some("after") => dp.camera_make(crate::camera::Make::After),
                     _ => {}
                 }
             }

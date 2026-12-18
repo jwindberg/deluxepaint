@@ -513,6 +513,9 @@ pub fn compose(dp: &Dp, s: &mut Screen) {
         feedback(dp, &mut disp);
     }
     crate::movereq::overlay(dp, &mut disp);
+    if let Some(bm) = dp.cam_display() {
+        disp = bm;
+    }
     // The picture in its view, on a dark workspace.
     let mp = dp.main_pane();
     s.fill_rect(dp.main_box(), WORKSPACE);

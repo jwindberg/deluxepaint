@@ -51,6 +51,8 @@ pub enum Cmd {
     AnimLoad,
     AnimSave,
     Move,
+    CameraMove,
+    LoadSpare,
     LoadPalette,
     SavePalette,
     FrameCount,
@@ -246,6 +248,7 @@ pub fn build() -> Vec<Menu> {
                     vec![
                         it("Swap", "J", Cmd::SpareSwap),
                         it("Copy Picture to Spare", "", Cmd::PicToSpare),
+                        it("Open into Spare…", "", Cmd::LoadSpare),
                         sep(it("Merge in Front", "", Cmd::MergeFront)),
                         it("Merge in Back", "", Cmd::MergeBack),
                     ],
@@ -393,6 +396,7 @@ pub fn build() -> Vec<Menu> {
                 it("Open…", "", Cmd::AnimLoad),
                 it("Save…", "", Cmd::AnimSave),
                 sep(it("Move…", "Shift+M", Cmd::Move)),
+                it("Camera Move…", "Shift+N", Cmd::CameraMove),
                 sep(sub(
                     "Frames",
                     vec![
