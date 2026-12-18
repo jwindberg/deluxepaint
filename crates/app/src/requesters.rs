@@ -609,9 +609,18 @@ fn draw_fill(s: &mut Screen, dp: &Dp, f: &FillReq) {
     };
     let strip = at(FILL_STRIP);
     let n = hi - lo + 1;
-    for x in 0..strip.w {
-        let c = lo + x * n / strip.w;
-        s.fill_rect(Rect::new(strip.x + x, strip.y, 1, strip.h), c as u16);
+    if dp.rgb {
+        // An RGB picture's gradients are smooth.
+        let ramp = dp.ramp_between(lo as usize, hi as usize);
+        let k = ramp.len().max(1) as i32;
+        let row: Vec<u32> = (0..strip.w).map(|x| ramp[(x * k / strip.w.max(1)).min(k - 1) as usize]).collect();
+        let px = (0..strip.h).flat_map(|_| row.iter().copied()).collect();
+        s.picture(strip, px);
+    } else {
+        for x in 0..strip.w {
+            let c = lo + x * n / strip.w;
+            s.fill_rect(Rect::new(strip.x + x, strip.y, 1, strip.h), c as u16);
+        }
     }
     s.frame(Rect::new(strip.x - 1, strip.y - 1, strip.w + 2, strip.h + 2), BORDER);
     label(s, "Dither", 234);

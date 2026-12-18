@@ -133,16 +133,27 @@ pub fn read_anim(data: &[u8]) -> Result<Anim, IffError> {
 
 /// `read_anim`, choosing whether HAM frames are dithered.
 pub fn read_anim_with(data: &[u8], dither: bool) -> Result<Anim, IffError> {
+    read_anim_full(data, dither).map(|(a, _)| a)
+}
+
+/// Frames in true color (0xRRGGBB, with `iff::OPAQUE` set on the pixels
+/// that aren't clear).
+pub type FullFrames = Vec<Vec<u32>>;
+
+/// `read_anim_with`, and for a HAM animation its frames' true colors too.
+pub fn read_anim_full(data: &[u8], dither: bool) -> Result<(Anim, Option<FullFrames>), IffError> {
     let mut a = read_anim_raw(data)?;
+    let mut full = None;
     if iff::is_ham(&a.first) {
         let keyed: Vec<Vec<u32>> = a.frames.iter().map(|f| iff::ham_keyed(&a.first, f)).collect();
         let (first, frames) = iff::indexed(a.first, &keyed, dither);
         a.first = first;
         a.frames = frames;
+        full = Some(keyed);
     } else if iff::is_ehb(&a.first) {
         a.first = iff::finish(a.first, dither);
     }
-    Ok(a)
+    Ok((a, full))
 }
 
 /// Reads an ANIM file's bytes: plane values, HAM not applied.

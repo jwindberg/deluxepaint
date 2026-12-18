@@ -134,7 +134,10 @@ A picture named on the command line is opened at start.
   asks first. In an RGB picture the palette is colors to pick from: any
   color paints as itself, the mixer's spare slots and the eyedropper
   included, and gradients, Smooth, Blend, Smear, Translucency, Process,
-  the media and Anti-alias blend freely. Shade, Cycle, color cycling,
+  the media and Anti-alias blend freely. Brushes, AnimBrushes and
+  patterns loaded into an RGB picture keep their own colors (HAM ones,
+  like DeluxePaint V's fish, in full color), and a HAM animation opens as
+  an RGB animation. Shade, Cycle, color cycling,
   Make Stencil, frame palettes and Remap work on palette numbers and are
   unavailable there.
 - **Saving**: Save As offers IFF ILBM, PNG, GIF, JPEG, BMP, WebP

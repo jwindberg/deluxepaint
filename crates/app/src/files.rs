@@ -443,6 +443,18 @@ fn save_rgb_brush(dp: &mut Dp, b: &Brush, fmt: Format, path: &Path) {
     }
 }
 
+/// A brush of colors (0xRRGGBB) for an RGB picture: clear where `mask`
+/// is false, those pixels holding the background color as a brush picked
+/// up does.
+fn rgb_brush(mut pict: Bitmap, mask: Vec<bool>, bg: Pixel) -> Brush {
+    for (p, &m) in pict.pixels.iter_mut().zip(&mask) {
+        *p = if m { *p & 0xffffff } else { bg };
+    }
+    let mut b = Brush::from_pict(pict, bg);
+    b.mask = mask;
+    b
+}
+
 pub fn load_brush(dp: &mut Dp, p: &Path) {
     match read_picture(p, dp.dither) {
         Ok(Opened { ilbm, full: Some(full), .. }) if dp.rgb => {
@@ -450,17 +462,10 @@ pub fn load_brush(dp: &mut Dp, p: &Path) {
             // where the palette version has its transparent color.
             // Clear pixels hold the background color, as a brush picked
             // up does.
-            let Some(mut pict) = full.into_iter().next() else { return };
+            let Some(pict) = full.into_iter().next() else { return };
             let clear = (ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR).then_some(ilbm.transparent as Pixel);
             let mask: Vec<bool> = ilbm.bitmap.pixels.iter().map(|&p| Some(p) != clear).collect();
-            let bg = dp.ps.bg;
-            for (p, &m) in pict.pixels.iter_mut().zip(&mask) {
-                if !m {
-                    *p = bg;
-                }
-            }
-            let mut b = Brush::from_pict(pict, bg);
-            b.mask = mask;
+            let b = rgb_brush(pict, mask, dp.ps.bg);
             let colors = dp.colors;
             dp.set_brush_pixels(b, &colors);
             dp.brush_path = Some(p.to_path_buf());
@@ -592,8 +597,8 @@ pub fn load_anim(dp: &mut Dp, path: &Path) {
         dp.message(" Couldn't Open file:", &file_name(path));
         return;
     };
-    match anim::read_anim_with(&data, dp.dither) {
-        Ok(a) => {
+    match anim::read_anim_full(&data, dp.dither) {
+        Ok((a, full)) => {
             let f = &a.first;
             dp.set_picture(&a.frames[0], &f.colors, &f.ranges, f.depth as u32);
             let mask = (dp.n_colors - 1) as Pixel;
@@ -608,8 +613,24 @@ pub fn load_anim(dp: &mut Dp, path: &Path) {
                 })
                 .collect();
             dp.set_frames(frames);
-            dp.take_indexed();
-            dp.set_frame_palettes(&a.cmaps);
+            match full {
+                // A HAM animation: an RGB animation, every color kept.
+                Some(full) => {
+                    let bms = full
+                        .into_iter()
+                        .map(|px| Bitmap {
+                            w: dp.canvas.w,
+                            h: dp.canvas.h,
+                            pixels: px.into_iter().map(|v| v & 0xffffff).collect(),
+                        })
+                        .collect();
+                    dp.take_full_color(bms);
+                }
+                None => {
+                    dp.take_indexed();
+                    dp.set_frame_palettes(&a.cmaps);
+                }
+            }
             // The rate the file gives, in jiffies (1/60 s) a frame.
             if let Some(&j) = a.jiffies.get(1).or(a.jiffies.first())
                 && j > 0 {
@@ -629,13 +650,34 @@ pub fn load_anim_brush(dp: &mut Dp, path: &Path) {
         dp.message(" Couldn't Open file:", &file_name(path));
         return;
     };
-    let a = match anim::read_anim_with(&data, dp.dither) {
-        Ok(a) => a,
+    // Full-color cels (HAM, or a picture of many colors), clear where
+    // their top byte isn't set.
+    let mut full: Option<Vec<Vec<u32>>> = None;
+    let a = match anim::read_anim_full(&data, dp.dither) {
+        Ok((a, f)) => {
+            full = f;
+            a
+        }
         // An animated GIF (or any picture): its frames are the cels.
         Err(_) => match read_picture(path, dp.dither) {
             Ok(o) => {
                 let mut frames = vec![o.ilbm.bitmap.clone()];
                 frames.extend(o.more);
+                if let Some(f) = o.full {
+                    let clear = (o.ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR).then_some(o.ilbm.transparent as Pixel);
+                    full = Some(
+                        f.iter()
+                            .zip(&frames)
+                            .map(|(c, i)| {
+                                c.pixels
+                                    .iter()
+                                    .zip(&i.pixels)
+                                    .map(|(&c, &p)| if Some(p) == clear { c } else { c | quantize::OPAQUE_BIT })
+                                    .collect()
+                            })
+                            .collect(),
+                    );
+                }
                 anim::Anim { jiffies: vec![1; frames.len()], cmaps: vec![None; frames.len()], first: o.ilbm, frames }
             }
             Err(_) => {
@@ -649,6 +691,39 @@ pub fn load_anim_brush(dp: &mut Dp, path: &Path) {
     } else {
         0
     };
+    if dp.rgb {
+        // Into an RGB picture: the cels in their colors (each frame's
+        // own palette, where the file changes it).
+        let bg = dp.ps.bg;
+        let cels: Vec<Brush> = match full {
+            Some(full) => full
+                .into_iter()
+                .zip(&a.frames)
+                .map(|(px, f)| {
+                    let mask = px.iter().map(|&v| v & quantize::OPAQUE_BIT != 0).collect();
+                    rgb_brush(Bitmap { w: f.w, h: f.h, pixels: px }, mask, bg)
+                })
+                .collect(),
+            None => {
+                let mut pal = a.first.colors.clone();
+                a.frames
+                    .iter()
+                    .zip(&a.cmaps)
+                    .map(|(f, cm)| {
+                        if let Some(c) = cm {
+                            pal = c.clone();
+                        }
+                        let mask = f.pixels.iter().map(|&p| p != xpc).collect();
+                        let pixels = f.pixels.iter().map(|&p| pal.get(p as usize).copied().unwrap_or(0)).collect();
+                        rgb_brush(Bitmap { w: f.w, h: f.h, pixels }, mask, bg)
+                    })
+                    .collect()
+            }
+        };
+        dp.set_anim_brush(cels);
+        dp.anim.brush_path = Some(path.to_path_buf());
+        return;
+    }
     let mask = (dp.n_colors - 1) as Pixel;
     let cels = a
         .frames
@@ -1033,10 +1108,33 @@ pub fn load_texture(dp: &mut Dp, path: &Path) {
 /// a colour font.
 pub fn load_pattern(dp: &mut Dp, path: &Path) {
     use crate::confirm::{After, Choice, ConfirmReq};
-    let Ok(Opened { ilbm, .. }) = read_picture(path, dp.dither) else {
+    let Ok(Opened { ilbm, full, .. }) = read_picture(path, dp.dither) else {
         return dp.message(" Couldn't Open file:", &file_name(path));
     };
     let xpc = if ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR { ilbm.transparent as Pixel } else { dp.ps.bg };
+    if dp.rgb {
+        // Into an RGB picture: in its own colors, nothing to ask.
+        if let Some(crate::requesters::Requester::Fill(f)) = &mut dp.requester {
+            f.set_style(dpaint_engine::filltype::FillStyle::Pattern);
+        }
+        crate::requesters::apply_open_fill(dp);
+        dp.fill_type.style = dpaint_engine::filltype::FillStyle::Pattern;
+        let clear = (ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR).then_some(xpc);
+        let mask: Vec<bool> = ilbm.bitmap.pixels.iter().map(|&p| Some(p) != clear).collect();
+        let pict = match full.and_then(|f| f.into_iter().next()) {
+            Some(f) => f,
+            None => {
+                let mut bm = ilbm.bitmap;
+                for p in bm.pixels.iter_mut() {
+                    *p = ilbm.colors.get(*p as usize).copied().unwrap_or(0);
+                }
+                bm
+            }
+        };
+        dp.fill_pattern = Some(rgb_brush(pict, mask, dp.ps.bg));
+        dp.pattern_path = Some(path.to_path_buf());
+        return;
+    }
     // The Fill Type dialog's choices so far stand, with Pattern chosen.
     if let Some(crate::requesters::Requester::Fill(f)) = &mut dp.requester {
         f.set_style(dpaint_engine::filltype::FillStyle::Pattern);

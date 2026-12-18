@@ -16,7 +16,7 @@ the interface of a modern desktop paint program.
 | 6 | Modern essentials and more formats | Done |
 | 7 | Fonts | Done |
 | 8 | Pattern and texture fills | Done |
-| 9 | RGB (true-colour) pictures | In progress: stage 1 done |
+| 9 | RGB (true-colour) pictures | In progress: stages 1 and 2 done |
 | 10 | Macros | Planned |
 
 ### 1. Painting core: done
@@ -197,8 +197,10 @@ In stages, each usable on its own:
    the blending effects (Translucency, Process, textures and media,
    Anti-alias) and Smooth, Blend and Smear blending freely.
 3. Everything else given an RGB meaning or greyed with a reason: colour
-   cycling, Shade and Range, stencils by colour, frame palettes, the
-   animation and AnimBrush paths.
+   cycling, Shade and Range, stencils by colour (DeluxePaint V's
+   tolerance and Fine Tune for 24-bit), frame palettes, and a colour
+   tolerance for flood fill and the magic wand (exact matching picks out
+   single pixels in a photo).
 
 Stage 1 done (2026-12-18):
 
@@ -230,10 +232,18 @@ Stage 1 done (2026-12-18):
 - Greyed in RGB until stage 3 (`dp::rgb_unready`): Shade and Cycle
   modes, colour cycling, Make/Remake Stencil, frame palettes, Remap.
 
-Left for stage 2: the Fill Type requester's range strip still shows
-palette steps; check every brush transform and the perspective and
-camera paths with RGB pixels; the clipboard and printing paths were
-fixed but want a look on Mac and Windows.
+Stage 2 done (2026-12-18):
+
+- AnimBrushes into an RGB picture: in their colours, each frame through
+  its own palette; HAM ones (the CD's fish) in full colour
+  (`anim::read_anim_full`). Anim ▸ Open opens a HAM animation as an RGB
+  animation.
+- Fill Type ▸ Load Pattern in an RGB picture: the pattern in its own
+  colours, without asking about the palette; the Fill Type dialog's
+  range strip shows the smooth ramp.
+- Checked with RGB pixels: brush flips, rotations, stretching,
+  perspective, AnimBrush pickup, textures, media, Process, Anti-alias.
+- The clipboard and printing want a look on Mac and Windows.
 
 ### 10. Macros: planned
 

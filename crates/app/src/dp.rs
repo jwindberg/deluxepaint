@@ -1738,7 +1738,11 @@ impl Dp {
     /// range's slots, blended between them (DeluxePaint V's 24-bit
     /// gradients need no colors in between in the palette).
     fn gradient_ramp(&self) -> Vec<Pixel> {
-        let (a, b) = (self.ps.shade_low as usize, self.ps.shade_high as usize);
+        self.ramp_between(self.ps.shade_low as usize, self.ps.shade_high as usize)
+    }
+
+    /// `gradient_ramp` for the slots a..=b.
+    pub fn ramp_between(&self, a: usize, b: usize) -> Vec<Pixel> {
         let (lo, hi) = (a.min(b).min(MAX_COLORS - 1), a.max(b).min(MAX_COLORS - 1));
         let cols = &self.colors[lo..=hi];
         if cols.len() == 1 {
