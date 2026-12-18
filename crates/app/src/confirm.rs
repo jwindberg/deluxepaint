@@ -15,6 +15,8 @@ use crate::text;
 pub enum After {
     Quit,
     New(usize),
+    /// File ▸ New…'s picture.
+    NewPicture,
     OpenPicture,
     OpenAnim,
     /// File ▸ Open Recent's file.
@@ -161,7 +163,7 @@ impl Dp {
     /// Does `after`, first asking when it would lose something.
     pub fn guarded(&mut self, after: After) {
         let req = match after {
-            After::Quit | After::New(_) | After::OpenPicture | After::OpenAnim | After::OpenRecent(_) => {
+            After::Quit | After::New(_) | After::NewPicture | After::OpenPicture | After::OpenAnim | After::OpenRecent(_) => {
                 if !self.modified() {
                     return self.proceed(after);
                 }
@@ -273,6 +275,7 @@ impl Dp {
         match after {
             After::Quit => self.requests.push(Request::Quit),
             After::New(i) => self.new_sized(i),
+            After::NewPicture => self.new_from_settings(),
             After::OpenPicture => self.requests.push(Request::LoadPicture),
             After::OpenAnim => self.requests.push(Request::LoadAnim),
             After::Clear => self.clear_to_bg(),

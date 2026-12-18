@@ -267,8 +267,12 @@ Stage 3 done (2026-12-18); a long testing phase follows (the user):
 - Still greyed in RGB (`dp::rgb_unready`), now with a reason when a
   shortcut asks (Tab for cycling): colour cycling, frame palettes and
   Remap, which only mean something for palette numbers.
-- File ▸ New ▸ Indexed / RGB (the user, 2026-12-18): the kind of
-  picture New makes, the blank one at start too; remembered.
+- File ▸ New… (Ctrl+N, `newreq.rs`; the user, 2026-12-18, replacing a
+  submenu of sizes): size presets or any width and height, Swap,
+  Indexed or RGB, the number of colours, and a Current, White or Black
+  background. The choices are remembered (`new_picture` in the
+  settings file), and the blank picture at start is RGB when the last
+  New was. No frame count: the Anim menu's Set Count does that.
 - Things to judge in testing: whether a quarter step suits Shade,
   whether the eighth step suits Cycle, the tolerance scale (one step is
   17 of 255 summed over red, green and blue, as DeluxePaint V's 16 levels

@@ -20,7 +20,7 @@ pub enum Cmd {
     /// Picture ▸ Mode: false for indexed, true for RGB.
     PicMode(bool),
     /// File ▸ New ▸ Indexed / RGB: the kind of picture New makes.
-    NewMode(bool),
+    NewPicture,
     FillType,
     PaintCursor,
     Magnifier,
@@ -199,7 +199,7 @@ pub struct Menu {
     pub items: Vec<Item>,
 }
 
-/// Picture sizes File > New offers; the last means the window's size.
+/// Picture sizes File ▸ New… offers; the last means the window's size.
 pub const NEW_SIZES: [(i32, i32); 7] = [
     (320, 200),
     (640, 480),
@@ -211,26 +211,11 @@ pub const NEW_SIZES: [(i32, i32); 7] = [
 ];
 
 pub fn build() -> Vec<Menu> {
-    let new_items = NEW_SIZES
-        .iter()
-        .enumerate()
-        .map(|(i, &(w, h))| {
-            let label = match (w, h) {
-                (0, 0) => "Fit Window".to_string(),
-                (320, 200) => "320 × 200 (Amiga)".to_string(),
-                _ => format!("{w} × {h}"),
-            };
-            let mut item = it(&label, "", Cmd::New(i));
-            item.sep = w == 0;
-            item
-        })
-        .chain([sep(it("Indexed", "", Cmd::NewMode(false))), it("RGB", "", Cmd::NewMode(true))])
-        .collect();
     vec![
         Menu {
             title: "File",
             items: vec![
-                sub("New", new_items),
+                it("New…", "Ctrl+N", Cmd::NewPicture),
                 it("Open…", "Ctrl+O", Cmd::Load),
                 sub("Open Recent", recent_items(&[])),
                 sep(it("Save", "Ctrl+S", Cmd::Save)),

@@ -75,6 +75,8 @@ pub enum Requester {
     Camera(Box<crate::camera::CamReq>),
     /// Font ▸ Choose Font… (`fontreq.rs`).
     Font(Box<crate::fontreq::FontReq>),
+    /// File ▸ New… (`newreq.rs`).
+    New(Box<crate::newreq::NewReq>),
 }
 
 /// The Make Stencil requester: the colors to protect.
@@ -395,6 +397,7 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
         Some(Requester::Move(m)) => crate::movereq::draw(s, dp, m),
         Some(Requester::Camera(c)) => crate::camera::draw(s, c),
         Some(Requester::Font(f)) => crate::fontreq::draw(s, dp, f),
+        Some(Requester::New(q)) => crate::newreq::draw(s, q),
         Some(Requester::Message(a, b)) => {
             let r = message_rect(dp, a, b);
             window(s, r, "DeluxePaint");
@@ -534,6 +537,16 @@ pub fn mouse(dp: &mut Dp, why: Why, but: u8, x: i32, y: i32) {
         Requester::Move(m) => keep = crate::movereq::mouse(dp, m, why, x, y),
         Requester::Camera(c) => keep = crate::camera::mouse(dp, c, why, x, y),
         Requester::Font(f) => keep = crate::fontreq::mouse(dp, f, why, x, y),
+        Requester::New(q) => match crate::newreq::mouse(q, why, x, y) {
+            crate::newreq::Outcome::Open => {}
+            crate::newreq::Outcome::Cancel => keep = false,
+            crate::newreq::Outcome::Create(s) => {
+                dp.requester = None;
+                dp.new_settings = s;
+                dp.guarded(crate::confirm::After::NewPicture);
+                return;
+            }
+        },
         Requester::Confirm(c) => {
             if let Some(choice) = crate::confirm::mouse(dp, c, why, x, y) {
                 let after = c.after;
@@ -568,6 +581,18 @@ pub fn key(dp: &mut Dp, k: &Key) {
         let Some(Requester::Font(mut f)) = dp.requester.take() else { return };
         if crate::fontreq::key(dp, &mut f, k) && dp.requester.is_none() {
             dp.requester = Some(Requester::Font(f));
+        }
+        return;
+    }
+    if let Some(Requester::New(q)) = dp.requester.as_mut() {
+        match crate::newreq::key(q, k) {
+            crate::newreq::Outcome::Open => {}
+            crate::newreq::Outcome::Cancel => dp.requester = None,
+            crate::newreq::Outcome::Create(s) => {
+                dp.requester = None;
+                dp.new_settings = s;
+                dp.guarded(crate::confirm::After::NewPicture);
+            }
         }
         return;
     }
@@ -627,7 +652,7 @@ pub fn key(dp: &mut Dp, k: &Key) {
             Key::Esc => dp.requester = None,
             _ => {}
         },
-        Requester::Move(_) | Requester::Camera(_) | Requester::Font(_) => {}
+        Requester::Move(_) | Requester::Camera(_) | Requester::Font(_) | Requester::New(_) => {}
         Requester::Confirm(c) => {
             if let Some(choice) = crate::confirm::key(c, k) {
                 let after = c.after;

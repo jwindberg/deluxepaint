@@ -100,8 +100,10 @@ cargo run --release -p deluxepaint -- [WIDTHxHEIGHT] [depth] [picture.iff]
 ```
 
 - `WIDTHxHEIGHT`: the size of the new picture (800x600 by default). File ▸
-  New offers 320×200, 640×480, 800×600, 1024×768, 1280×720, 1920×1080 and
-  the window's size.
+  New… (Ctrl+N) offers 320×200, 640×480, 800×600, 1024×768, 1280×720,
+  1920×1080 and the window's size, or any width and height, and chooses
+  indexed or RGB, the number of colors and the background (the current
+  background color, white or black). It remembers your choices.
 - `depth`: bitplanes, 1–8 (2 to 256 colors; 5 by default).
 
 A picture named on the command line is opened at start.
@@ -123,9 +125,7 @@ A picture named on the command line is opened at start.
   off. The Amiga's display modes aren't emulated: these are only read.
 - **RGB pictures** (DeluxePaint V's 24-bit backing store): each picture
   is indexed (up to 256 palette colors, as on the Amiga) or RGB (any of
-  16.7 million), shown in the status bar; Picture ▸ Mode converts, and
-  File ▸ New ▸ Indexed / RGB chooses what New (and the first blank
-  picture at start) makes.
+  16.7 million), shown in the status bar; Picture ▸ Mode converts.
   Indexed to RGB loses nothing. RGB to Indexed keeps the palette if it
   holds every color, else makes the best palette of the picture's number
   of colors (Picture ▸ Colors), dithered as the preference says, and

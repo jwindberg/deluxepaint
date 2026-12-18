@@ -18,6 +18,8 @@ pub struct Prefs {
     /// The window's size in logical pixels.
     pub window: Option<(f64, f64)>,
     pub maximized: bool,
+    /// File ▸ New…'s last choices (`NewSettings::to_pref`).
+    pub new_picture: Option<String>,
     flags: Vec<(String, bool)>,
 }
 
@@ -46,6 +48,7 @@ impl Prefs {
                     }
                 }
                 "maximized" => p.maximized = v == "true",
+                "new_picture" => p.new_picture = Some(v.to_string()),
                 _ => p.flags.push((k.to_string(), v == "true")),
             }
         }
@@ -64,6 +67,9 @@ impl Prefs {
             out += &format!("window = {}x{}\n", w.round(), h.round());
         }
         out += &format!("maximized = {}\n", self.maximized);
+        if let Some(n) = &self.new_picture {
+            out += &format!("new_picture = {n}\n");
+        }
         for (k, v) in &self.flags {
             out += &format!("{k} = {v}\n");
         }
@@ -95,7 +101,6 @@ impl Dp {
             ("status_bar", self.status_showing),
             ("brush_at_pointer", self.paint_curs_on),
             ("pixel_grid", self.pixel_grid),
-            ("new_rgb", self.new_rgb),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
@@ -112,7 +117,9 @@ impl Dp {
         self.fast_fb = f("fast_feedback", self.fast_fb);
         self.paint_curs_on = f("brush_at_pointer", self.paint_curs_on);
         self.pixel_grid = f("pixel_grid", self.pixel_grid);
-        self.new_rgb = f("new_rgb", self.new_rgb);
+        if let Some(s) = p.new_picture.as_deref().and_then(crate::newreq::NewSettings::from_pref) {
+            self.new_settings = s;
+        }
         if f("tool_panel", self.cp_showing) != self.cp_showing {
             self.tog_both();
         }
@@ -137,7 +144,9 @@ impl Dp {
         let recent = self.recent.clone();
         let font = Some(self.font.choice.to_pref());
         let font_dirs = self.font_dirs.clone();
+        let new_picture = self.new_settings.to_pref();
         let Some(p) = self.prefs.as_mut() else { return };
+        p.new_picture = Some(new_picture);
         if let Some((size, max)) = window {
             p.maximized = max;
             if !max {

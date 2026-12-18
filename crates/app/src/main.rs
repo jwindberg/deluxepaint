@@ -32,6 +32,7 @@ mod print;
 mod macos;
 mod icon;
 mod render;
+mod newreq;
 mod rgbmode;
 mod requesters;
 mod screen;
@@ -544,8 +545,8 @@ fn main() {
     }
     let mut dp = Dp::new(Format::new(depth), size.0, size.1);
     dp.apply_prefs(&prefs::Prefs::load());
-    if dp.new_rgb {
-        // The first blank picture is the kind File ▸ New makes.
+    if dp.new_settings.rgb {
+        // The first blank picture is the kind File ▸ New… last made.
         dp.make_rgb();
     }
     dp.find_fonts();

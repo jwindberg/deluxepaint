@@ -185,7 +185,7 @@ pub struct Dp {
     /// (Fill Type ▸ Tolerance, 0 to `rgbsel::MAX_TOLERANCE`).
     pub fill_tol: u8,
     /// What File ▸ New makes: an RGB picture or an indexed one.
-    pub new_rgb: bool,
+    pub new_settings: crate::newreq::NewSettings,
     pub canvas: Bitmap,
     pub undo: Bitmap,
     /// Animation: the frames, playing, the LightTable and the AnimBrush.
@@ -472,7 +472,13 @@ impl Dp {
             n_colors: n,
             rgb: false,
             fill_tol: 0,
-            new_rgb: false,
+            new_settings: crate::newreq::NewSettings {
+                w,
+                h,
+                rgb: false,
+                depth: fmt.depth,
+                bg: crate::newreq::NewBg::Current,
+            },
             canvas: Bitmap::new(w, h, 0),
             undo: Bitmap::new(w, h, 0),
             undo_extra: None,
@@ -1104,7 +1110,7 @@ impl Dp {
         let persp_on = self.persp_on;
         let (mag_on, pixel_grid) = (self.mag_on, self.pixel_grid);
         let anim_panel = self.anim.panel;
-        let (dither, new_rgb) = (self.dither, self.new_rgb);
+        let dither = self.dither;
         let lt = (
             self.anim.lt.on,
             self.anim.lt.dim,
@@ -1133,7 +1139,6 @@ impl Dp {
             }
             Some(Cmd::Depth(d)) => item.checked = d == depth,
             Some(Cmd::PicMode(m)) => item.checked = m == rgb,
-            Some(Cmd::NewMode(m)) => item.checked = m == new_rgb,
             Some(c) if rgb && rgb_unready(c) => item.enabled = false,
             Some(Cmd::PrefHandle) => item.checked = flags.0,
             Some(Cmd::PrefCoords) => item.checked = flags.1,
@@ -3668,6 +3673,7 @@ impl Dp {
                     'p' if self.shift && cfg!(target_os = "macos") => self.command(Cmd::PageSetup),
                     'p' => self.command(Cmd::Print),
                     'o' => self.command(Cmd::Load),
+                    'n' => self.command(Cmd::NewPicture),
                     's' if self.shift => self.command(Cmd::SaveAs),
                     's' => self.command(Cmd::Save),
                     't' if self.shift => self.command(Cmd::ChooseFont),
@@ -3841,7 +3847,7 @@ impl Dp {
         match c {
             Cmd::PicMode(true) => self.make_rgb(),
             Cmd::PicMode(false) => self.guarded(After::Indexed),
-            Cmd::NewMode(m) => self.new_rgb = m,
+            Cmd::NewPicture => self.show_new(),
             Cmd::New(i) => self.guarded(After::New(i)),
             Cmd::Undo => self.undo(),
             Cmd::Redo => self.redo(),
@@ -4093,19 +4099,13 @@ impl Dp {
         self.abort_imode();
         let bg = self.ps.bg;
         self.resize_picture(w, h, bg);
-        // The kind File ▸ New ▸ Indexed / RGB chose (nothing to lose:
-        // the picture is one color).
-        if self.new_rgb {
-            self.make_rgb();
-        } else {
-            self.take_indexed();
-        }
         self.pic_path = None;
         self.anim.path = None;
         self.mark_saved();
     }
 
-    /// File ▸ New: a size from the menu (0 by 0: the window's).
+    /// A new picture of a preset size (0 by 0: the window's), for the
+    /// snapshot tool's scripts; File ▸ New… is `newreq.rs`.
     pub fn new_sized(&mut self, i: usize) {
         let (w, h) = match menus::NEW_SIZES[i] {
             (0, 0) => {
@@ -4231,7 +4231,7 @@ impl Dp {
     /// Makes the picture w by h, filled with c: the undo copy and spare
     /// page go, the symmetry center moves to the middle and the view
     /// re-centers.
-    fn resize_picture(&mut self, w: i32, h: i32, c: Pixel) {
+    pub(crate) fn resize_picture(&mut self, w: i32, h: i32, c: Pixel) {
         let (w, h) = (w.clamp(1, MAX_PIC), h.clamp(1, MAX_PIC));
         self.canvas = Bitmap::new(w, h, c);
         self.undo = Bitmap::new(w, h, c);
