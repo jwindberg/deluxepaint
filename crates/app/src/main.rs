@@ -39,6 +39,7 @@ mod screen;
 mod snapshot;
 mod strip;
 mod text;
+mod tips;
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -501,6 +502,7 @@ impl ApplicationHandler for App {
                 || self.dp.playing()
                 || self.dp.move_showing()
                 || self.dp.font_req_waiting()
+                || self.dp.tip_waiting()
             {
                 self.request_redraw();
             }

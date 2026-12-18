@@ -42,6 +42,7 @@ fn cmd(name: &str) -> Option<Cmd> {
         "coords" => Cmd::PrefCoords,
         "new640" => Cmd::New(1),
         "newdialog" => Cmd::NewPicture,
+        "crop" => Cmd::CropToBrush,
         "quit" => Cmd::Quit,
         "move" => Cmd::Move,
         "camera" => Cmd::CameraMove,
@@ -178,6 +179,11 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             Some("return") => dp.key(Key::Return),
             Some("esc") => dp.key(Key::Esc),
             Some("tab") => dp.key(Key::Tab),
+            // The pointer resting on a control: its tooltip.
+            Some("hover") => {
+                input::mouse(&mut dp, Why::Moved, 0, n(1), n(2));
+                dp.tip_now();
+            }
             // Carries out a save the loss warning let go (no dialogs).
             Some("savepending") => {
                 let reqs = std::mem::take(&mut dp.requests);

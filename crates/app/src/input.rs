@@ -13,6 +13,11 @@ use crate::strip;
 pub fn mouse(dp: &mut Dp, why: Why, but: u8, x: i32, y: i32) {
     dp.pointer = (x, y);
     match why {
+        Why::Down => dp.tip_press(),
+        Why::Moved if but == 0 => dp.tip_hover(x, y),
+        _ => {}
+    }
+    match why {
         Why::Down => down(dp, but, x, y),
         Why::Moved | Why::Looped => moved(dp, but, x, y),
         Why::Up => up(dp, but, x, y),

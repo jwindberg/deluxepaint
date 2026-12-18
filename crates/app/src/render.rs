@@ -563,4 +563,5 @@ pub fn compose(dp: &Dp, s: &mut Screen) {
     let g = menus::geometry(&dp.menus);
     menus::draw(s, &dp.menus, &g, &dp.menu);
     requesters::draw(s, dp);
+    crate::tips::draw(s, dp);
 }

@@ -158,6 +158,29 @@ impl Layout {
     }
 }
 
+/// The pen box under a point, and its rect (tooltips).
+pub fn pen_tip(l: &Layout, x: i32, y: i32) -> Option<(usize, Rect)> {
+    let n = l.pen_at(x - l.pens.x, y - l.pens.y)?;
+    Some((n, l.pen_box(n)))
+}
+
+/// The tool button under a point: its number, whether the hollow half
+/// of a shape button, and its rect (tooltips).
+pub fn tool_tip(dp: &Dp, l: &Layout, x: i32, y: i32) -> (i32, bool, Rect) {
+    let (rx, ry) = (x - l.tools.x, y - l.tools.y);
+    let n = l.act_at(rx, ry);
+    let hollow = dp.fmt.vx(rx) % 24 + dp.fmt.vy(ry - l.nymag).rem_euclid(24) < 24;
+    (n, hollow, l.act_box(n))
+}
+
+/// The palette cell under a point, and its rect (tooltips).
+pub fn color_tip(dp: &Dp, l: &Layout, x: i32, y: i32) -> (usize, Rect) {
+    let c = l.col_at(x - l.colors.x, y - l.colors.y).clamp(0, dp.n_colors as i32 - 1);
+    let (row, col) = (c % l.col_rows, c / l.col_rows);
+    let at = Rect::new(l.colors.x + col * l.col_uw, l.colors.y + row * l.col_uh, l.col_uw, l.col_uh);
+    (c as usize, at)
+}
+
 pub fn part_at(l: &Layout, x: i32, y: i32) -> Option<Part> {
     if l.pens.contains(x, y) {
         Some(Part::Pens)

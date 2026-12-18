@@ -288,6 +288,42 @@ scripts already use (plain text, editable); macros are assigned to
 function keys, saved, loaded and played, as in DeluxePaint V. An
 embedded language could be added on top later if wanted.
 
+## Modern conventions review
+
+Started 2026-12-18 (the user: find where the program works the Amiga or
+DeluxePaint way and consider the common way; the user hadn't thought to
+press `.` to put a brush down). Done so far:
+
+- File ▸ New… dialog (size, kind, colours, background) instead of a
+  submenu of sizes.
+- Esc cancels what is half done, else puts down a picked-up brush for
+  the pen used before (`Dp::escape`); it used to do nothing.
+- Tooltips on the tool panel, pens, colours and the animation strip
+  (`tips.rs`): name, shortcut, the right button's use, and per
+  triangle for the hollow/filled shape buttons.
+- Picture ▸ Crop to Brush: crop to where the brush was picked up.
+- Edit ▸ Clear Picture showed `K`; its key is Shift+K.
+
+Candidates, waiting for the user's choice (recommendation first):
+
+1. Panning: hold Space and drag, or drag with the middle button, as in
+   GIMP, Krita and Photoshop. Space now finishes a polygon or lasso;
+   Enter would do that instead (a tap of Space still would).
+2. Selection keys on a picked-up brush: Delete clears where it came from
+   to the background, Ctrl+X cuts it (copy, then clear), Ctrl+A picks
+   up the whole picture. The brush stays a brush (DeluxePaint's core).
+3. Double-click a tool for its settings, besides the right button.
+4. An Eraser tool (paints the background colour); DeluxePaint erases
+   with the right button.
+5. The Brush Selector's shape (Rectangle, Lasso, Magic Wand) shown on
+   its icon, and chosen from a small menu on right-click instead of
+   clicking the tool again.
+6. Pinch to zoom on trackpads.
+7. Keep DeluxePaint's letter keys (`[` `]` colours, `-` `=` brush size,
+   `x` flip, `,` eyedropper) rather than Photoshop's (`[` `]` size, `x`
+   swap colours, Alt+click eyedropper): they collide, and the tooltips
+   and menus now show them.
+
 ## Not scheduled
 
 Not on the plan unless asked for: nothing at present. Done from this

@@ -68,6 +68,13 @@ fn btn_at(a: Rect, x: i32, y: i32) -> Option<Btn> {
         .map(|i| BTNS[i])
 }
 
+/// The button under a point, and its rect (tooltips).
+pub fn btn_tip(dp: &Dp, x: i32, y: i32) -> Option<(Btn, Rect)> {
+    let a = area(dp)?;
+    let i = (0..BTNS.len()).find(|&i| button_rect(a, i).contains(x, y))?;
+    Some((BTNS[i], button_rect(a, i)))
+}
+
 pub fn contains(dp: &Dp, x: i32, y: i32) -> bool {
     area(dp).is_some_and(|a| a.contains(x, y))
 }

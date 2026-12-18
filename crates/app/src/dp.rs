@@ -239,8 +239,17 @@ pub struct Dp {
     cyc_paint: bool,
     cyc_range: Option<(Pixel, Pixel)>,
 
+    /// The tooltip waiting or showing (`tips.rs`), and the ticks counted
+    /// since the start, which time it.
+    pub tip: Option<crate::tips::Tip>,
+    pub ticks: u32,
     /// The pen number, or `USER_BRUSH`.
     pub pen: i32,
+    /// The last pen that wasn't a picked-up brush: what Esc goes back to.
+    last_pen: i32,
+    /// Where the brush was last picked up, and the picture's size then
+    /// (Picture ▸ Crop to Brush).
+    pick_rect: Option<(Rect, (i32, i32))>,
     pub pen_brush: Brush,
     pub brush: Option<Brush>,
     pub orig_brush: Option<Brush>,
@@ -511,6 +520,10 @@ impl Dp {
             cyc_paint: false,
             cyc_range: None,
             pen: 0,
+            last_pen: 0,
+            pick_rect: None,
+            tip: None,
+            ticks: 0,
             pen_brush: Brush::one_bit(),
             brush: None,
             orig_brush: None,
@@ -1108,6 +1121,7 @@ impl Dp {
         let (translucent, colors_made) =
             (self.translucent_on, self.stencil_colors.is_some() || self.stencil_rgb.is_some());
         let persp_on = self.persp_on;
+        let can_crop = self.crop_rect().is_some();
         let (mag_on, pixel_grid) = (self.mag_on, self.pixel_grid);
         let anim_panel = self.anim.panel;
         let dither = self.dither;
@@ -1165,6 +1179,7 @@ impl Dp {
             | Some(Cmd::PingPong) => item.enabled = multi,
             Some(Cmd::Redo) => item.enabled = can_redo,
             Some(Cmd::StencilRemake) => item.enabled = colors_made,
+            Some(Cmd::CropToBrush) => item.enabled = can_crop,
             Some(Cmd::StencilReverse) | Some(Cmd::StencilFree) => item.enabled = fx.0,
             Some(Cmd::StencilOn) => {
                 item.enabled = fx.0;
@@ -1241,6 +1256,9 @@ impl Dp {
             }
         }
         self.pen = n;
+        if n != USER_BRUSH {
+            self.last_pen = n;
+        }
         self.sync_menus();
     }
 
@@ -2496,6 +2514,48 @@ impl Dp {
         }
     }
 
+    /// Where Crop to Brush would crop: where the brush was picked up,
+    /// while the picture is still the size it was then.
+    fn crop_rect(&self) -> Option<Rect> {
+        self.pick_rect
+            .filter(|&(r, size)| size == (self.canvas.w, self.canvas.h) && r.w > 0 && r.h > 0)
+            .map(|(r, _)| r)
+    }
+
+    /// Picture ▸ Crop to Brush: the picture (every frame, the spare page
+    /// and the stencil too) cut down to where the brush was picked up,
+    /// which is put down. Undo brings the rest back.
+    pub fn crop_to_brush(&mut self) {
+        let Some(r) = self.crop_rect() else { return };
+        self.resize_all(r.w, r.h, |bm, fill, _| resize::canvas_size(bm, r.w, r.h, -r.x, -r.y, fill));
+        self.pick_rect = None;
+        self.src_pos = (0, 0);
+        self.fix_mag();
+        if self.pen == USER_BRUSH {
+            self.cp_chg_pen(self.last_pen);
+        }
+    }
+
+    /// Esc, as modern programs use it: stops playing; else gives up what
+    /// is half done (a polygon, curve, lasso or a tool just chosen),
+    /// unlike Space, which finishes it; else puts down a picked-up brush
+    /// for the pen used before it (Shift+B takes the brush up again).
+    fn escape(&mut self) {
+        if self.down {
+            return;
+        }
+        if self.playing() {
+            self.stop_play();
+        } else if self.imode != self.last_perm {
+            self.run_kill();
+            self.lasso.clear();
+            self.go_to_perm = true;
+            self.next_imode();
+        } else if self.pen == USER_BRUSH {
+            self.cp_chg_pen(self.last_pen);
+        }
+    }
+
     /// A mode's start procedure.
     fn start_mode(&mut self, im: IMode) {
         self.lasso.clear();
@@ -2925,6 +2985,7 @@ impl Dp {
         };
         if let Some(r) = filltype::spans_bounds(spans).and_then(|r| r.intersect(&self.canvas.bounds())) {
             self.mask_picked_brush(&mut b, (r.x, r.y));
+            self.pick_rect = Some((r, (self.canvas.w, self.canvas.h)));
         }
         if self.butwas == 2 {
             let bg = self.ps.bg;
@@ -2972,6 +3033,7 @@ impl Dp {
         };
         let mut b = Brush::from_bitmap(&self.canvas, bx, self.ps.bg, 0, 0);
         self.mask_picked_brush(&mut b, (bx.x, bx.y));
+        self.pick_rect = Some((bx, (self.canvas.w, self.canvas.h)));
         if self.butwas == 2 {
             // Picking up with the right button leaves background behind.
             let clip = self.clip();
@@ -3798,7 +3860,7 @@ impl Dp {
             Key::Right => self.mw_scroll(-self.fmt.px(8), 0),
             Key::Up => self.mw_scroll(0, self.fmt.py(8)),
             Key::Down => self.mw_scroll(0, -self.fmt.py(8)),
-            Key::Esc => {}
+            Key::Esc => self.escape(),
             _ => {}
         }
         self.sync_menus();
@@ -3807,6 +3869,7 @@ impl Dp {
     /// One 60 Hz tick: color cycling, the airbrush while held, the text
     /// cursor's blink.
     pub fn tick(&mut self) {
+        self.ticks = self.ticks.wrapping_add(1);
         self.font_req_poll();
         self.cycle_tick();
         self.play_tick();
@@ -3935,6 +3998,7 @@ impl Dp {
             }
             Cmd::PerspSettings => self.show_persp_settings(),
             Cmd::CanvasSize => self.show_canvas_size(),
+            Cmd::CropToBrush => self.crop_to_brush(),
             Cmd::AnimLoad => self.guarded(After::OpenAnim),
             Cmd::Move => self.show_move(),
             Cmd::CameraMove => self.show_camera(),

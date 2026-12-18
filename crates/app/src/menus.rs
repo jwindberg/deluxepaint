@@ -58,6 +58,7 @@ pub enum Cmd {
     PerspCenter,
     PerspSettings,
     CanvasSize,
+    CropToBrush,
     ScalePicture,
     AnimLoad,
     AnimSave,
@@ -242,12 +243,13 @@ pub fn build() -> Vec<Menu> {
                 it("Redo", "Ctrl+Shift+Z", Cmd::Redo),
                 sep(it("Copy", "Ctrl+C", Cmd::Copy)),
                 it("Paste as Brush", "Ctrl+V", Cmd::Paste),
-                sep(it("Clear Picture", "K", Cmd::Clear)),
+                sep(it("Clear Picture", "Shift+K", Cmd::Clear)),
             ],
         },
         Menu {
             title: "Picture",
             items: vec![
+                it("Crop to Brush", "", Cmd::CropToBrush),
                 it("Canvas Size…", "", Cmd::CanvasSize),
                 it("Scale Picture…", "", Cmd::ScalePicture),
                 sep(it("Color Mixer", "P", Cmd::Palette)),

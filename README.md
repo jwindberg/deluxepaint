@@ -37,7 +37,11 @@ being added, following the DeluxePaint V manual
   at its start or with Space) or magic wand (the connected area that isn't
   background, or with Ctrl only that color). Choose the Brush Selector again,
   or press `b` while it's active, to go to the next pickup shape. The right
-  button cuts instead of copying.
+  button cuts instead of copying. What you pick up is your brush: click to
+  stamp it, Esc to put it down (Shift+B takes it up again), or Picture ▸
+  Crop to Brush to crop the picture to where it came from.
+- Tooltips: rest the pointer on a tool, pen, color or animation button to
+  see its name, shortcut and what the right button does.
 - Settings dialogs: Spacing (right-click the line, curve or an outline
   shape: Continuous, N Total, Every Nth, Airbrush), Airbrush Settings
   (right-click the airbrush: Old Style or Standard, radius and flow; the
@@ -206,7 +210,8 @@ A picture named on the command line is opened at start.
   pixels. The magnifier (`m`, View ▸ Magnifier) is separate: DeluxePaint's
   split view with its own zoom: its zoom button in the panel, `<` `>`, or
   Ctrl+wheel over it.
-- **Picture size**: Picture ▸ Canvas Size… crops the picture or adds room
+- **Picture size**: Picture ▸ Crop to Brush crops to where the brush was
+  just picked up (undo brings the rest back). Picture ▸ Canvas Size… crops the picture or adds room
   around it (new area in the background color), choosing which edges stay
   put; Picture ▸ Scale Picture… stretches or shrinks it, keeping its
   proportions or not, Sharp (no new colors) or Smooth (blended, then the
@@ -339,7 +344,7 @@ A picture named on the command line is opened at start.
 | `l` / `Alt+L` | LightTable on/off, dim | `Ctrl+1`–`Ctrl+4` | LightTable layers |
 | `Alt+A` | animation strip | `Alt+=` | add a frame |
 | Alt + paint | animpaint: a frame per stamp | `F11` / Help | help |
-| `Space` | cancel the current operation | | |
+| `Space` | finish or cancel the current operation | `Esc` | cancel what's half done; else put down a picked-up brush |
 
 ## Layout
 
