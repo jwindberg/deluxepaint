@@ -83,10 +83,6 @@ being added, following the DeluxePaint V manual
     paint the turned brush.
   - The status bar lists the effects that are on.
 
-> **License.** The DeluxePaint source is released by the Computer History
-> Museum for non-commercial use only and does not allow redistribution. This
-> port is derived from it, so it is for personal use only. Do not publish or
-> distribute it.
 
 ## Installing
 
@@ -137,9 +133,14 @@ A picture named on the command line is opened at start.
   the media and Anti-alias blend freely. Brushes, AnimBrushes and
   patterns loaded into an RGB picture keep their own colors (HAM ones,
   like DeluxePaint V's fish, in full color), and a HAM animation opens as
-  an RGB animation. Shade, Cycle, color cycling,
-  Make Stencil, frame palettes and Remap work on palette numbers and are
-  unavailable there.
+  an RGB animation. Shade moves colors near the range's colors smoothly
+  along them, a little each dab, and Cycle steps through the range's
+  gradient. Make Stencil works as DeluxePaint V's 24-bit one: click
+  colors in the picture (the right button unlocks), with a Tolerance for
+  similar colors, Fine Tune for exact ones and Show to preview. Fill
+  Type's Tolerance does the same for flood fill and the magic wand.
+  Color cycling, frame palettes and Remap work on palette numbers and
+  are unavailable there.
 - **Saving**: Save As offers IFF ILBM, PNG, GIF, JPEG, BMP, WebP
   (lossless), TIFF, PCX and IFF PBM (`.lbm`, PC DeluxePaint), and the
   extension chooses. Save then keeps saving to that file in that format.
