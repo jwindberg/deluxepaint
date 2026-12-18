@@ -1,0 +1,21 @@
+# Build output
+/target
+
+# The original sources and DeluxePaint V's disks: licensed for reference
+# only, never committed (see CLAUDE.md).
+/reference
+
+# Python caches from tools/
+__pycache__/
+*.pyc
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Local Claude Code settings
+.claude/settings.local.json

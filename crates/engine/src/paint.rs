@@ -1,0 +1,748 @@
+//! The paint modes (PGRAPH.C, BMOB.C, SHADE.C, BLEND.C, CCYCLE.C, and
+//! DeluxePaint V's Smooth, Mix and Rubthru): how a dot, a span or the brush
+//! combines with the picture.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use crate::bitmap::{Bitmap, Rect};
+use crate::brush::Brush;
+use crate::palette::{self, Rgb};
+
+/// DeluxePaint's paint modes, in the order of the Mode menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaintMode {
+    /// "Matte" ("Object" in DeluxePaint I): the brush's own colors.
+    Mask = 0,
+    /// The brush's shape in the foreground color.
+    Color = 1,
+    /// The whole brush rectangle, background included.
+    Replace = 2,
+    Smear = 3,
+    Shade = 4,
+    Blend = 5,
+    /// Color, but the foreground color steps through its cycle range.
+    Cycle = 6,
+    Xor = 7,
+    /// Softens edges: each pixel becomes the palette color nearest the
+    /// weighted average of it and its neighbors.
+    Smooth = 8,
+    /// The foreground color mixes half and half with the picture.
+    Mix = 9,
+    /// Copies the spare page through the brush.
+    Rubthru = 10,
+}
+
+impl PaintMode {
+    /// DeluxePaint V's Mode menu, in order (F1 to F8, then Mix and
+    /// Rubthru).
+    pub const MENU: [PaintMode; 10] = [
+        PaintMode::Mask,
+        PaintMode::Color,
+        PaintMode::Replace,
+        PaintMode::Smear,
+        PaintMode::Shade,
+        PaintMode::Blend,
+        PaintMode::Cycle,
+        PaintMode::Smooth,
+        PaintMode::Mix,
+        PaintMode::Rubthru,
+    ];
+
+    /// The name the title bar shows (DISPNUM.C `modeNames`).
+    pub fn name(self) -> &'static str {
+        match self {
+            PaintMode::Mask => "Matte",
+            PaintMode::Color => "Color",
+            PaintMode::Replace => "Replace",
+            PaintMode::Smear => "Smear",
+            PaintMode::Shade => "Shade",
+            PaintMode::Blend => "Blend",
+            PaintMode::Cycle => "Cycle",
+            PaintMode::Xor => "Xor",
+            PaintMode::Smooth => "Smooth",
+            PaintMode::Mix => "Mix",
+            PaintMode::Rubthru => "Rubthru",
+        }
+    }
+
+    /// Modes that work on the colors already in the picture, painting as
+    /// they drag.
+    pub fn reworks_picture(self) -> bool {
+        matches!(
+            self,
+            PaintMode::Smear | PaintMode::Shade | PaintMode::Blend | PaintMode::Smooth
+        )
+    }
+
+    pub fn from_index(i: usize) -> PaintMode {
+        *PaintMode::MENU.get(i).unwrap_or(&PaintMode::Color)
+    }
+}
+
+/// Everything that decides how paint goes down, and the state the smearing
+/// and blending modes carry from one dab to the next.
+#[derive(Clone, Debug)]
+pub struct PaintState {
+    pub mode: PaintMode,
+    pub fg: u8,
+    /// The background color, which is also the transparent color.
+    pub bg: u8,
+    /// Painting with the right button: background color instead.
+    pub erasing: bool,
+    /// True while paint really goes into the picture; feedback only when
+    /// false (Smear and Blend then act as Color).
+    pub painting: bool,
+    /// The shade range (cycle range 0): low..=high.
+    pub shade_low: u8,
+    pub shade_high: u8,
+    pub n_colors: u16,
+    /// The first dab of a stroke (smear and blend need a previous one).
+    pub first_down: bool,
+    smear_save: Option<Bitmap>,
+    sm_last: u8,
+    /// The picture's colors, for the modes that mix them.
+    palette: Vec<Rgb>,
+    nearest: RefCell<HashMap<Rgb, u8>>,
+    /// The spare page, for Rubthru.
+    pub rub: Option<Arc<Bitmap>>,
+    /// The Effect menu's settings.
+    pub fx: Effects,
+    /// The pixels painted since the last anti-alias pass.
+    dirty: RefCell<Vec<(i32, i32)>>,
+}
+
+/// How the Process effect changes what paint lands on (DeluxePaint V's
+/// Effect ▸ Process).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Process {
+    /// The picture's lightness in the paint's hue and saturation.
+    Tint,
+    /// Only the hue changes to the paint's.
+    Hue,
+    /// Only the lightness changes to the paint's.
+    Value,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AntiAlias {
+    #[default]
+    None,
+    Low,
+    High,
+}
+
+/// The Effect menu: what happens to every pixel the paint modes lay down.
+#[derive(Clone, Debug, Default)]
+pub struct Effects {
+    /// Protected pixels (non-zero), picture-sized.
+    pub stencil: Option<Arc<Bitmap>>,
+    /// The fixed background: painting with the background color (and
+    /// erasing) brings it back.
+    pub fixed: Option<Arc<Bitmap>>,
+    pub process: Option<Process>,
+    /// How much of the picture shows through new paint, 0 to 100 percent.
+    pub translucency: u8,
+    pub aa: AntiAlias,
+    /// The picture as the stroke began: Process and Translucency blend
+    /// with this, so a stroke doesn't build up over itself.
+    pub base: Option<Arc<Bitmap>>,
+}
+
+impl Effects {
+    /// Whether any effect changes what a pixel write does.
+    pub fn any(&self) -> bool {
+        self.stencil.is_some()
+            || self.fixed.is_some()
+            || self.process.is_some()
+            || self.translucency > 0
+            || self.aa != AntiAlias::None
+    }
+
+    /// Whether Process or Translucency blend paint with the picture.
+    pub fn blends(&self) -> bool {
+        self.process.is_some() || self.translucency > 0
+    }
+}
+
+impl PaintState {
+    pub fn new(n_colors: u16) -> Self {
+        Self {
+            mode: PaintMode::Color,
+            fg: 1,
+            bg: 0,
+            erasing: false,
+            painting: true,
+            shade_low: 20.min(n_colors.saturating_sub(1) as u8),
+            shade_high: (n_colors - 1) as u8,
+            n_colors,
+            first_down: true,
+            smear_save: None,
+            sm_last: 0,
+            palette: palette::default_palette(5)[..n_colors.min(256) as usize].to_vec(),
+            nearest: RefCell::new(HashMap::new()),
+            fx: Effects::default(),
+            dirty: RefCell::new(Vec::new()),
+            rub: None,
+        }
+    }
+
+    /// Tells the modes that mix colors what the palette is.
+    pub fn set_palette(&mut self, colors: &[Rgb]) {
+        if self.palette != colors {
+            self.palette = colors.to_vec();
+            self.nearest.borrow_mut().clear();
+        }
+    }
+
+    /// The palette color nearest `c` (remembered, as a stroke asks for the
+    /// same few colors many times).
+    fn nearest(&self, c: Rgb) -> u8 {
+        if let Some(&i) = self.nearest.borrow().get(&c) {
+            return i;
+        }
+        let i = palette::nearest(&self.palette, self.palette.len(), c);
+        self.nearest.borrow_mut().insert(c, i);
+        i
+    }
+
+    fn rgb_of(&self, i: u8) -> Rgb {
+        self.palette.get(i as usize).copied().unwrap_or(0)
+    }
+
+    /// The palette color nearest the average of colors a and b (`Blend`,
+    /// `Mix`).
+    fn mix(&self, a: u8, b: u8) -> u8 {
+        if a == b {
+            return a;
+        }
+        let (ca, cb) = (self.rgb_of(a), self.rgb_of(b));
+        let avg = |s: u32| ((((ca >> s) & 255) + ((cb >> s) & 255)) / 2) << s;
+        self.nearest(avg(16) | avg(8) | avg(0))
+    }
+
+    /// The smoothed color at (x, y) of `src` (a copy of the picture): a
+    /// weighted average of the pixel (twice) and its eight neighbors.
+    fn smooth_at(&self, src: &Bitmap, x: i32, y: i32) -> u8 {
+        let center = src.get(x, y);
+        let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
+        let mut all_same = true;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let (xx, yy) = (x + dx, y + dy);
+                if !src.in_bounds(xx, yy) {
+                    continue;
+                }
+                let i = src.get(xx, yy);
+                all_same &= i == center;
+                let c = self.rgb_of(i);
+                let w = if dx == 0 && dy == 0 { 2 } else { 1 };
+                r += ((c >> 16) & 255) * w;
+                g += ((c >> 8) & 255) * w;
+                b += (c & 255) * w;
+                n += w;
+            }
+        }
+        if all_same {
+            return center;
+        }
+        self.nearest(((r / n) << 16) | ((g / n) << 8) | (b / n))
+    }
+
+    /// The pixel a mode that reads the picture puts at (x, y); `src` is a
+    /// copy of the picture from before this dab.
+    fn rework_pixel(&mut self, src: &Bitmap, x: i32, y: i32) -> Option<u8> {
+        match self.mode {
+            PaintMode::Smooth => Some(self.smooth_at(src, x, y)),
+            PaintMode::Mix => {
+                let fg = self.fg;
+                Some(self.mix(fg, src.get(x, y)))
+            }
+            PaintMode::Rubthru => self
+                .rub
+                .as_ref()
+                .filter(|r| r.in_bounds(x, y))
+                .map(|r| r.get(x, y)),
+            _ => None,
+        }
+    }
+
+    /// Whether the mode reads the picture around a pixel (and so works
+    /// from a copy).
+    fn reads_neighbors(&self) -> bool {
+        self.mode == PaintMode::Smooth
+    }
+
+    /// Every pixel the modes paint goes through here, for the Effect menu:
+    /// the stencil protects pixels, erasing brings back a fixed background,
+    /// and Process and Translucency blend the paint with the picture.
+    #[inline]
+    pub fn put(&self, canvas: &mut Bitmap, x: i32, y: i32, c: u8) {
+        if !self.painting || !self.fx.any() {
+            canvas.set(x, y, c);
+            return;
+        }
+        if !canvas.in_bounds(x, y) || self.protected(x, y) {
+            return;
+        }
+        let c = if self.erasing && c == self.bg {
+            match &self.fx.fixed {
+                Some(f) if f.in_bounds(x, y) => f.get(x, y),
+                _ => c,
+            }
+        } else if self.fx.blends() {
+            let old = match &self.fx.base {
+                Some(b) if b.in_bounds(x, y) => b.get(x, y),
+                _ => canvas.get(x, y),
+            };
+            self.blend_paint(old, c)
+        } else {
+            c
+        };
+        canvas.set(x, y, c);
+        if self.fx.aa != AntiAlias::None {
+            self.dirty.borrow_mut().push((x, y));
+        }
+    }
+
+    fn put_rect(&self, canvas: &mut Bitmap, r: Rect, c: u8) {
+        if !self.painting || !self.fx.any() {
+            canvas.fill_rect(r, c);
+            return;
+        }
+        for y in r.y..r.bottom() {
+            for x in r.x..r.right() {
+                self.put(canvas, x, y, c);
+            }
+        }
+    }
+
+    /// Whether the stencil protects (x, y).
+    pub fn protected(&self, x: i32, y: i32) -> bool {
+        self.fx.stencil.as_ref().is_some_and(|s| s.get(x, y) != 0)
+    }
+
+    /// Paint color `c` landing on color `old`, through Process and then
+    /// Translucency.
+    pub fn blend_paint(&self, old: u8, c: u8) -> u8 {
+        let (o, mut n) = (self.rgb_of(old), self.rgb_of(c));
+        if let Some(p) = self.fx.process {
+            let (ho, hn) = (palette::rgb_to_hsv(o), palette::rgb_to_hsv(n));
+            let hsv = match p {
+                Process::Tint => palette::Hsv {
+                    h: hn.h,
+                    s: hn.s,
+                    v: ho.v,
+                },
+                Process::Hue => palette::Hsv { h: hn.h, ..ho },
+                Process::Value => palette::Hsv { v: hn.v, ..ho },
+            };
+            n = palette::hsv_to_rgb(hsv);
+        }
+        let t = self.fx.translucency.min(100) as u32;
+        if t > 0 {
+            n = lerp_rgb(n, o, t, 100);
+        }
+        if n == self.rgb_of(c) {
+            c
+        } else {
+            self.nearest(n)
+        }
+    }
+
+    /// Smooths the edges of what was painted since the last call (Effect ▸
+    /// Anti-alias): pixels just outside take on some of the paint, by how
+    /// much of them it surrounds; High also softens the pixels just inside.
+    pub fn antialias(&self, canvas: &mut Bitmap) {
+        let dirty = std::mem::take(&mut *self.dirty.borrow_mut());
+        if dirty.is_empty() || self.fx.aa == AntiAlias::None {
+            return;
+        }
+        let set: HashSet<(i32, i32)> = dirty.iter().copied().collect();
+        const N8: [(i32, i32); 8] = [
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+            (-1, 0),
+            (1, 0),
+            (-1, 1),
+            (0, 1),
+            (1, 1),
+        ];
+        let avg = |cols: &[Rgb]| -> Rgb {
+            let n = cols.len().max(1) as u32;
+            let sum = |s: u32| cols.iter().map(|c| (c >> s) & 255).sum::<u32>() / n;
+            (sum(16) << 16) | (sum(8) << 8) | sum(0)
+        };
+        let mut changes = Vec::new();
+        let mut outside: HashSet<(i32, i32)> = HashSet::new();
+        for &(x, y) in &set {
+            for (dx, dy) in N8 {
+                let p = (x + dx, y + dy);
+                if !set.contains(&p) && canvas.in_bounds(p.0, p.1) {
+                    outside.insert(p);
+                }
+            }
+        }
+        let (out_w, in_w) = match self.fx.aa {
+            AntiAlias::Low => (40, 0),
+            _ => (55, 25),
+        };
+        for &(x, y) in &outside {
+            if self.protected(x, y) {
+                continue;
+            }
+            let painted: Vec<Rgb> = N8
+                .iter()
+                .map(|(dx, dy)| (x + dx, y + dy))
+                .filter(|p| set.contains(p))
+                .map(|(px, py)| self.rgb_of(canvas.get(px, py)))
+                .collect();
+            if painted.len() < 2 {
+                continue;
+            }
+            let w = out_w * painted.len() as u32 / 8;
+            let old = self.rgb_of(canvas.get(x, y));
+            changes.push((x, y, self.nearest(lerp_rgb(old, avg(&painted), w, 100))));
+        }
+        if in_w > 0 {
+            for &(x, y) in &set {
+                let around: Vec<Rgb> = N8
+                    .iter()
+                    .map(|(dx, dy)| (x + dx, y + dy))
+                    .filter(|p| outside.contains(p))
+                    .map(|(px, py)| self.rgb_of(canvas.get(px, py)))
+                    .collect();
+                if around.len() < 3 {
+                    continue;
+                }
+                let w = in_w * around.len() as u32 / 8;
+                let here = self.rgb_of(canvas.get(x, y));
+                changes.push((x, y, self.nearest(lerp_rgb(here, avg(&around), w, 100))));
+            }
+        }
+        for (x, y, c) in changes {
+            canvas.set(x, y, c);
+        }
+    }
+
+    /// Starts a new stroke.
+    pub fn begin_stroke(&mut self) {
+        self.first_down = true;
+        self.smear_save = None;
+    }
+
+    fn complement(&self, c: u8) -> u8 {
+        c ^ ((self.n_colors - 1) as u8)
+    }
+
+    /// The color solid drawing uses: background when erasing.
+    pub fn solid_color(&self) -> u8 {
+        if self.erasing { self.bg } else { self.fg }
+    }
+
+    /// A solid dot, as RastPort drawing does: complement in Xor mode,
+    /// otherwise the foreground (or background when erasing).
+    #[inline]
+    pub fn solid_pixel(&self, canvas: &mut Bitmap, clip: &Rect, x: i32, y: i32) {
+        if !clip.contains(x, y) || !canvas.in_bounds(x, y) {
+            return;
+        }
+        if self.mode == PaintMode::Xor && !self.erasing {
+            let c = self.complement(canvas.get(x, y));
+            self.put(canvas, x, y, c);
+        } else {
+            self.put(canvas, x, y, self.solid_color());
+        }
+    }
+
+    /// A solid horizontal span (`PatHLine`, `PFillBox`).
+    pub fn hline(&self, canvas: &mut Bitmap, clip: &Rect, x: i32, y: i32, w: i32) {
+        let Some(r) = Rect::new(x, y, w, 1).intersect(clip) else {
+            return;
+        };
+        let Some(r) = r.intersect(&canvas.bounds()) else {
+            return;
+        };
+        if self.mode == PaintMode::Xor && !self.erasing {
+            for xx in r.x..r.right() {
+                let c = self.complement(canvas.get(xx, y));
+                self.put(canvas, xx, y, c);
+            }
+        } else {
+            self.put_rect(canvas, r, self.solid_color());
+        }
+    }
+
+    /// A span in the current mode, for the filled shapes: Smooth, Mix and
+    /// Rubthru rework the picture; everything else is solid (`hline`).
+    pub fn mode_hline(&mut self, canvas: &mut Bitmap, clip: &Rect, x: i32, y: i32, w: i32) {
+        if self.erasing || !self.painting || !matches!(self.mode, PaintMode::Smooth | PaintMode::Mix | PaintMode::Rubthru) {
+            self.hline(canvas, clip, x, y, w);
+            return;
+        }
+        let Some(r) = Rect::new(x, y, w, 1)
+            .intersect(clip)
+            .and_then(|r| r.intersect(&canvas.bounds()))
+        else {
+            return;
+        };
+        let src = if self.reads_neighbors() {
+            canvas.extract(Rect::new(r.x - 1, y - 1, r.w + 2, 3), 0)
+        } else {
+            canvas.extract(r, 0)
+        };
+        let (ox, oy) = if self.reads_neighbors() { (r.x - 1, y - 1) } else { (r.x, y) };
+        for xx in r.x..r.right() {
+            if let Some(c) = self.rework_at(&src, ox, oy, xx, y) {
+                self.put(canvas, xx, y, c);
+            }
+        }
+    }
+
+    /// `rework_pixel` on a copy `src` of the picture whose corner is at
+    /// (ox, oy).
+    fn rework_at(&mut self, src: &Bitmap, ox: i32, oy: i32, x: i32, y: i32) -> Option<u8> {
+        match self.mode {
+            PaintMode::Rubthru => self.rework_pixel(src, x, y),
+            _ => self.rework_pixel(src, x - ox, y - oy),
+        }
+    }
+
+    pub fn fill_rect(&self, canvas: &mut Bitmap, clip: &Rect, r: Rect) {
+        for y in r.y..r.bottom() {
+            self.hline(canvas, clip, r.x, y, r.w);
+        }
+    }
+
+    /// A one-pixel dot in the current mode (`CurPWritePix`): the mode's
+    /// own pixel function for Shade, Smear and Blend.
+    pub fn write_pixel(&mut self, canvas: &mut Bitmap, clip: &Rect, x: i32, y: i32) {
+        if !clip.contains(x, y) || !canvas.in_bounds(x, y) {
+            return;
+        }
+        match self.mode {
+            PaintMode::Shade => {
+                let c = canvas.get(x, y);
+                if self.erasing {
+                    if c > self.shade_low && c <= self.shade_high {
+                        self.put(canvas, x, y, c - 1);
+                    }
+                } else if c >= self.shade_low && c < self.shade_high {
+                    self.put(canvas, x, y, c + 1);
+                }
+            }
+            PaintMode::Smear if self.painting && !self.erasing => {
+                let sv = canvas.get(x, y);
+                if !self.first_down {
+                    self.put(canvas, x, y, self.sm_last);
+                } else {
+                    self.first_down = false;
+                }
+                self.sm_last = sv;
+            }
+            PaintMode::Blend if self.painting && !self.erasing => {
+                let sv = canvas.get(x, y);
+                if !self.first_down {
+                    let c = self.mix(sv, self.sm_last);
+                    self.put(canvas, x, y, c);
+                } else {
+                    self.first_down = false;
+                }
+                self.sm_last = sv;
+            }
+            PaintMode::Smooth | PaintMode::Mix | PaintMode::Rubthru
+                if self.painting && !self.erasing =>
+            {
+                let src = canvas.extract(Rect::new(x - 1, y - 1, 3, 3), 0);
+                let c = if self.mode == PaintMode::Rubthru {
+                    self.rework_pixel(&src, x, y)
+                } else {
+                    self.rework_pixel(&src, 1, 1)
+                };
+                if let Some(c) = c {
+                    self.put(canvas, x, y, c);
+                }
+            }
+            _ => self.solid_pixel(canvas, clip, x, y),
+        }
+    }
+
+    /// Paints the brush with its handle at (x, y) (`PaintOb`).
+    pub fn paint_brush(&mut self, canvas: &mut Bitmap, clip: &Rect, brush: &Brush, x: i32, y: i32) {
+        let rect = brush.rect_at(x, y);
+        let Some(area) = rect
+            .intersect(clip)
+            .and_then(|r| r.intersect(&canvas.bounds()))
+        else {
+            // Smear and blend still need to know a stroke left the page.
+            return;
+        };
+        let mut mode = self.mode;
+        if mode == PaintMode::Cycle {
+            mode = PaintMode::Color;
+        }
+        if brush.is_pen {
+            mode = match mode {
+                PaintMode::Mask | PaintMode::Replace => PaintMode::Color,
+                m => m,
+            };
+        }
+        if matches!(
+            mode,
+            PaintMode::Smear
+                | PaintMode::Blend
+                | PaintMode::Smooth
+                | PaintMode::Mix
+                | PaintMode::Rubthru
+        ) && (self.erasing || !self.painting)
+        {
+            mode = PaintMode::Color;
+        }
+        let bw = brush.w();
+        let opaque = |xx: i32, yy: i32| brush.mask[((yy - rect.y) * bw + (xx - rect.x)) as usize];
+        if self.erasing {
+            match mode {
+                PaintMode::Replace => {
+                    self.put_rect(canvas, area, self.bg);
+                    return;
+                }
+                PaintMode::Shade => {}
+                _ => {
+                    for yy in area.y..area.bottom() {
+                        for xx in area.x..area.right() {
+                            if opaque(xx, yy) {
+                                self.put(canvas, xx, yy, self.bg);
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+        match mode {
+            PaintMode::Mask => {
+                for yy in area.y..area.bottom() {
+                    for xx in area.x..area.right() {
+                        if opaque(xx, yy) {
+                            self.put(canvas, xx, yy, brush.pict.get(xx - rect.x, yy - rect.y));
+                        }
+                    }
+                }
+            }
+            PaintMode::Color | PaintMode::Cycle => {
+                for yy in area.y..area.bottom() {
+                    for xx in area.x..area.right() {
+                        if opaque(xx, yy) {
+                            self.put(canvas, xx, yy, self.fg);
+                        }
+                    }
+                }
+            }
+            PaintMode::Replace => {
+                for yy in area.y..area.bottom() {
+                    for xx in area.x..area.right() {
+                        self.put(canvas, xx, yy, brush.pict.get(xx - rect.x, yy - rect.y));
+                    }
+                }
+            }
+            PaintMode::Xor => {
+                for yy in area.y..area.bottom() {
+                    for xx in area.x..area.right() {
+                        if opaque(xx, yy) {
+                            let c = self.complement(canvas.get(xx, yy));
+                            self.put(canvas, xx, yy, c);
+                        }
+                    }
+                }
+            }
+            PaintMode::Shade => {
+                for yy in area.y..area.bottom() {
+                    for xx in area.x..area.right() {
+                        if !opaque(xx, yy) {
+                            continue;
+                        }
+                        let c = canvas.get(xx, yy);
+                        if self.erasing {
+                            if c > self.shade_low && c <= self.shade_high {
+                                self.put(canvas, xx, yy, c - 1);
+                            }
+                        } else if c >= self.shade_low && c < self.shade_high {
+                            self.put(canvas, xx, yy, c + 1);
+                        }
+                    }
+                }
+            }
+            PaintMode::Smear => {
+                let temp = canvas.extract(rect, self.bg);
+                if !self.first_down {
+                    if let Some(save) = &self.smear_save {
+                        if save.w == temp.w && save.h == temp.h {
+                            for yy in area.y..area.bottom() {
+                                for xx in area.x..area.right() {
+                                    if opaque(xx, yy) {
+                                        self.put(canvas, xx, yy, save.get(xx - rect.x, yy - rect.y));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    self.first_down = false;
+                }
+                self.smear_save = Some(temp);
+            }
+            PaintMode::Blend => {
+                // DeluxePaint V: the color nearest the average of what is
+                // under the brush now and what was under it at the last dab.
+                let temp = canvas.extract(rect, self.bg);
+                if !self.first_down {
+                    if let Some(save) = self.smear_save.take() {
+                        if save.w == temp.w && save.h == temp.h {
+                            for yy in area.y..area.bottom() {
+                                for xx in area.x..area.right() {
+                                    let i = ((yy - rect.y) * bw + (xx - rect.x)) as usize;
+                                    if opaque(xx, yy) {
+                                        let c = self.mix(temp.pixels[i], save.pixels[i]);
+                                        self.put(canvas, xx, yy, c);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    self.first_down = false;
+                }
+                self.smear_save = Some(temp);
+            }
+            PaintMode::Smooth | PaintMode::Mix | PaintMode::Rubthru => {
+                let reads = self.reads_neighbors();
+                let src_rect = if reads {
+                    Rect::new(area.x - 1, area.y - 1, area.w + 2, area.h + 2)
+                } else {
+                    area
+                };
+                let src = canvas.extract(src_rect, 0);
+                for yy in area.y..area.bottom() {
+                    for xx in area.x..area.right() {
+                        if opaque(xx, yy)
+                            && let Some(c) = self.rework_at(&src, src_rect.x, src_rect.y, xx, yy)
+                        {
+                            self.put(canvas, xx, yy, c);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// a blended toward b by `w` parts of `of`, per gun.
+fn lerp_rgb(a: Rgb, b: Rgb, w: u32, of: u32) -> Rgb {
+    let g = |s: u32| {
+        let (x, y) = ((a >> s) & 255, (b >> s) & 255);
+        ((x * (of - w) + y * w + of / 2) / of) << s
+    };
+    g(16) | g(8) | g(0)
+}

@@ -1,0 +1,21 @@
+[package]
+name = "deluxepaint"
+description = "DeluxePaint (Amiga, 1986) re-created in Rust"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "DeluxePaint"
+path = "src/main.rs"
+
+[dependencies]
+dpaint-engine = { path = "../engine" }
+font8x8 = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.17"
+softbuffer = "0.4"
+winit = "0.30"
+fontdue = "0.9"
+resvg = { version = "0.45", default-features = false }
+dirs = "6"

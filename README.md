@@ -1,0 +1,251 @@
+# DeluxePaint (Rust)
+
+A Rust re-creation of **DeluxePaint** for the Amiga (Electronic Arts, 1986, by
+Dan Silva), ported from the original C source in `reference/DeluxePaint/src`.
+
+Its painting engine follows the original: the tools, brushes, paint modes,
+symmetry, color cycling, magnifier and spare page. The program around it
+works like a modern desktop paint program: a resizable window, a menu bar
+with the usual shortcuts, the system's own cursors, a status bar, and
+pictures of any size with square pixels. Pictures keep DeluxePaint's indexed
+palette.
+
+DeluxePaint I is only the starting point: features of later versions are
+being added, following the DeluxePaint V manual
+(`reference/DPaintV/manual.txt`). So far these are:
+
+- Up to 256 colors with a 24-bit palette (Picture ▸ Colors), and eight color
+  ranges that can cycle in reverse.
+- The Fill Type requester (Mode ▸ Fill Type…, Shift+F, or right-click the
+  Fill tool or a filled shape). It fills solid, with the brush (stretched,
+  wrapped line by line, or tiled as a pattern), or with a gradient through a
+  range: horizontal, vertical, per line, along a line, circular, contours or
+  a highlight. Gradients can be dithered with no dither, random noise, a
+  fixed pattern or Floyd-Steinberg (Smooth). Line, Circular, Contours and
+  Highlight wait after the shape is drawn: a line follows the pointer from
+  the shape's middle, and a click sets the direction or the center. Esc or
+  the right button drops the shape.
+- DeluxePaint V's paint modes: Matte (Object), Color, Replace, Smear, Shade,
+  Blend, Cycle, Smooth, Mix and Rubthru. Blend, Smooth and Mix average real
+  colors and paint the nearest palette color; Rubthru copies the spare page
+  through the brush.
+- Brush pickup by rectangle, lasso (click corners or drag freehand; close it
+  at its start or with Space) or magic wand (the connected area that isn't
+  background, or with Ctrl only that color). Choose the Brush Selector again,
+  or press `b` while it's active, to go to the next pickup shape. The right
+  button cuts instead of copying.
+- Settings dialogs: Spacing (right-click the line, curve or an outline
+  shape: Continuous, N Total, Every Nth, Airbrush), Airbrush Settings
+  (right-click the airbrush: Old Style or Standard, radius and flow; the
+  Standard airbrush tints toward the foreground color) and Grid (right-click
+  the grid tool: spacing in pixels, or Adjust to drag it).
+- The Effect menu:
+  - **Stencil**: Make… (`` ` ``) protects every pixel in the colors you pick;
+    Paint marks the protected area with the brush (choose it again to finish);
+    Remake takes in newly painted pixels of the locked colors; Reverse, On
+    (`'`), Show (a pink half-tone over protected pixels) and Free. A brush
+    picked up under a color stencil leaves the locked colors out.
+  - **Background**: Fix keeps the picture as it is underneath, so erasing,
+    painting in the background color and Clear bring it back; Lock FG
+    protects what was painted since; Free merges it.
+  - **Anti-alias** None, Low or High: edges of new paint take in-between
+    palette colors.
+  - **Process** (Alt+P) Tint, Hue or Value: paint changes only that part of
+    the colors it lands on.
+  - **Translucency** (Alt+T, Ctrl+T for the percentage): that much of the
+    picture shows through new paint. Process and Translucency work on the
+    picture as each stroke began, so a stroke doesn't build up over itself.
+  - **Perspective**: Do (keypad Enter) turns the brush in 3D around its
+    handle. Keypad 7/8, 4/5 and 1/2 turn it about X, Y and Z (Shift: the angle
+    step, 90° by default), 9, 6 and 3 straighten one axis, 0 resets, `.` sets
+    the perspective center, `;` and `'` move the brush plane nearer and
+    farther, keypad `/` and `*` the eye's distance, and keypad − fills the picture
+    with the brush's plane. Without a keypad, the main digit keys do the
+    same while Perspective is on. The panel shows a wire frame; click to
+    paint the turned brush.
+  - The status bar lists the effects that are on.
+
+> **License.** The DeluxePaint source is released by the Computer History
+> Museum for non-commercial use only and does not allow redistribution. This
+> port is derived from it, so it is for personal use only. Do not publish or
+> distribute it.
+
+## Running
+
+```sh
+cargo run --release -p deluxepaint -- [WIDTHxHEIGHT] [depth] [picture.iff]
+```
+
+- `WIDTHxHEIGHT`: the size of the new picture (800x600 by default). File ▸
+  New offers 320×200, 640×480, 800×600, 1024×768, 1280×720, 1920×1080 and
+  the window's size.
+- `depth`: bitplanes, 1–8 (2 to 256 colors; 5 by default).
+
+A picture named on the command line is opened at start. ILBM pictures load
+at their own size with their palette and cycle ranges. PNG, GIF, JPEG and
+BMP images load remapped to the current palette.
+
+## Using it
+
+- **Left button** paints in the foreground color. **Right button** paints in
+  the background color, which erases.
+- **Menus**: File, Edit, Picture, Brush, Mode, Effect, Anim, Font and View. Shortcuts:
+  Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+E export PNG, Ctrl+Z
+  undo, Ctrl+Q quit.
+- **Scrolling**: the mouse wheel (Shift for sideways), the scrollbars, or
+  the arrow keys.
+- **Zoom**: View ▸ Zoom In, Zoom Out, Actual Size and Fit in Window, from
+  12.5% to 3200%, shown in the status bar. Ctrl+wheel zooms around the
+  pointer. Above 100% pixels stay square and sharp, with a grid between
+  them from 800% (View ▸ Pixel Grid); below it, the view averages the
+  pixels. The magnifier (`m`, View ▸ Magnifier) is separate: DeluxePaint's
+  split view with its own zoom: its zoom button in the panel, `<` `>`, or
+  Ctrl+wheel over it.
+- **Picture size**: Picture ▸ Canvas Size… crops the picture or adds room
+  around it (new area in the background color), choosing which edges stay
+  put; Picture ▸ Scale Picture… stretches or shrinks it, keeping its
+  proportions or not, Sharp (no new colors) or Smooth (blended, then the
+  nearest palette colors). The spare page, stencil and fixed background
+  change with it, and Undo puts the old size back.
+- **Animation** (the Anim menu): Frames ▸ Set Count makes frames (copies of
+  the current one); Add, Copy, Delete and Frame Rate work on them. The strip
+  under the picture (Alt+A) steps and plays them, adds and deletes frames,
+  switches the LightTable, and has a slider across the frames; the status
+  bar shows the frame. Hold Alt as you press the button to animpaint: each
+  stamp goes on the next frame. Right-click CLR to clear the current frame,
+  a range or all of them. Anim ▸ Open and Save read and write IFF ANIM
+  files (DeluxePaint's delta method 5); opening a picture with several
+  frames loads it into the current frame.
+- **AnimBrushes**: Anim ▸ AnimBrush ▸ Pick Up takes the same box from
+  several frames as the cels of one brush, which steps through them as you
+  paint (Settings: forward, backward or ping-pong, the duration, the
+  current cel). Flips, rotation by 90° and stretching apply to every cel.
+  AnimBrushes open and save as ANIM files too.
+- **LightTable** (Effect ▸ LightTable, `l`): up to four other frames, or the
+  spare page, show faded in the picture's background, for drawing
+  in-betweens. Settings picks each layer's frame (−1 the previous, 1 the
+  next, 0 the spare) and how far it fades toward the background color.
+  Merge paints what it shows into the frame.
+- **Tool panel**: click a tool. Shape tools are split diagonally: the
+  upper-left half draws the outline, the lower-right half the filled shape.
+  The button beside the magnifier zooms the magnifier: click to zoom in,
+  Shift+click or right-click to zoom out (its icon shows a minus while
+  Shift is held).
+  Right-clicking a tool opens its options: Spacing for lines, curves and
+  outlines, Fill Type for the Fill tool and filled shapes, the airbrush and
+  grid settings and the symmetry dialog. In the color
+  grid, the left button picks the foreground color and the right button picks
+  the background. Right-clicking the color display opens the palette.
+- **Safety**: quitting (or closing the window), New, Open and Anim ▸ Open
+  ask first when the picture or animation has unsaved changes: Save…,
+  Don't Save or Cancel. Undoing back to the saved state counts as no
+  change. Clearing (the trash can, `K`) and going down to fewer colors when
+  that changes pixels also ask first.
+- **Palettes**: Picture ▸ Color Control ▸ Open Palette… takes the colors of
+  a DeluxePaint palette file (`.pal`, `.set`: an ILBM with no picture) or of
+  any picture or brush; Restore Palette undoes it. Save Palette… writes one.
+- **Library**: palettes (grays, hues, pastel, earth, skin, web, PC, Windows,
+  Mac, Amiga Workbench, C64, CGA) DeluxePaint V's brushes and two of its
+  AnimBrushes (dragon, sweep) come built in. The first time a dialog needs them they are unpacked into the
+  per-user data folder: `~/.local/share/DeluxePaint` on Linux,
+  `~/Library/Application Support/DeluxePaint` on a Mac,
+  `%APPDATA%\DeluxePaint` on Windows. The palette, brush and AnimBrush dialogs
+  start there, and your own can be saved beside them. Deleting one keeps it
+  deleted; a newer version adds only its new files.
+- **Ranges**: the palette has eight ranges. Picking a color selects the first
+  range that holds it; Shade, Cycle and gradient fills use the current
+  range. With no range set, Shade steps through every color.
+
+### Keys (from CHPROC.C)
+
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `d` / `D` | freehand / 1-pixel freehand | `s` | dotted freehand |
+| `v` | line | `q` | curve |
+| `r` / `R` | rectangle / filled | `c` / `C` | circle / filled |
+| `e` / `E` | ellipse / filled | `f` | flood fill |
+| `a` / `A` | airbrush / Old Style or Standard airbrush | `t` | text |
+| `b` / `B` | pick up brush (again: next pickup shape) / back to user brush | `x` `y` `z` | flip brush horizontally, flip vertically, rotate 90° |
+| `Z` | stretch brush | `h` / `H` | halve / double brush |
+| `,` | pick a color off the picture | `[` `]` `{` `}` | step foreground / background color |
+| `.` `-` `=` | 1-pixel pen, smaller pen, larger pen | `/` | symmetry on/off |
+| `g` / `G` | grid on/off, fixed grid | `m` / `n` | magnifier, center the view on the pointer |
+| Ctrl+= Ctrl+− Ctrl+0, Ctrl+wheel | zoom the view in, out, 100%; around the pointer | arrows | scroll |
+| `<` `>` | magnifier zoom | | |
+| `u` | undo | `K` | clear to the background color |
+| `j` | swap to the spare page | `p` | palette |
+| `Tab` | color cycling on/off | `F1`–`F8` | paint mode: Matte, Color, Replace, Smear, Shade, Blend, Cycle, Smooth |
+| `Alt+[` `Alt+]` | previous / next range | `F9` / `F10` | hide the status bar / the tool panel |
+| `1` / `2` | previous / next frame | `3` / `Shift+3` | go to frame / go there again |
+| `4` / `5` / `6` | play / play once / ping-pong (Space stops, `r` reverses) | `7` / `8` (Shift: first, last) | AnimBrush cel |
+| `l` / `Alt+L` | LightTable on/off, dim | `Ctrl+1`–`Ctrl+4` | LightTable layers |
+| `Alt+A` | animation strip | `Alt+=` | add a frame |
+| Alt + paint | animpaint: a frame per stamp | `F11` / Help | help |
+| `Space` | cancel the current operation | | |
+
+## Layout
+
+- `crates/engine` (`dpaint-engine`) holds pure logic with no GUI: bitmaps,
+  lines, conics, curves and polygons, flood fill, brushes and their
+  transforms (flip, rotate, stretch, shear, bend, remap), the paint modes,
+  symmetry, fill types and gradients, color cycling, the palette and HSV,
+  picture resizing, and IFF ILBM and ANIM reading and writing. Unit tests
+  are in `crates/engine/tests`; `cargo run -p dpaint-engine --example
+  animinfo FILE` describes an ANIM file and `--example ilbminfo FILE...`
+  an ILBM.
+- `crates/app` (`deluxepaint`) is the program, built on winit and softbuffer.
+  - `dp.rs`: the program state and the interaction-mode machine (PAINTW.C,
+    MODES.C, PRISM.C, CHPROC.C)
+  - `modes.rs`: the interaction-mode table
+  - `draw.rs`: painting operations and XOR feedback
+  - `panel.rs`: the control panel
+  - `anim.rs`, `strip.rs`: animation frames, playing, the LightTable and
+    AnimBrushes; the animation strip
+  - `icons.rs`: the panel's pen and tool icons, small SVG drawings rendered
+    with resvg at the display's resolution
+  - `menus.rs`: the menu bar
+  - `requesters.rs`: the palette, Fill Type, symmetry and message dialogs
+  - `confirm.rs`: the "Are you sure?" dialogs and unsaved-change tracking
+  - `forms.rs`: settings dialogs built from controls (Spacing, Airbrush,
+    Grid)
+  - `render.rs`: composing the window
+  - `screen.rs`, `text.rs`: the indexed window buffer, interface colors and text
+  - `input.rs`: mouse routing
+  - `files.rs`: load, save and export
+  - `snapshot.rs`: a headless test harness
+- `assets/palettes` is generated by `tools/make_palettes.py`;
+  `assets/brushes` and `assets/animbrushes` hold DeluxePaint V's
+  brushes and two AnimBrushes. `crates/app/build.rs`
+  compiles both into the program (`library.rs`).
+- `tools/extract_art.py` regenerates `crates/engine/src/art.rs` (tool icons,
+  the pen menu, cursors) from the original C bitmap arrays.
+
+## Differences from the original
+
+- The interface is modern: a conventional menu bar with smooth text (the
+  bundled Inter font, under the SIL Open Font License in `assets/fonts`), a
+  status bar, scrollbars, system cursors and dialogs in the interface's own
+  colors. The Amiga version drew all of these in the picture's palette.
+- Pictures can be any size, with square pixels, and the window resizes.
+- Feedback is drawn on a fresh copy of the picture each frame. The original
+  saved what was under it and erased it again; the result looks the same.
+- Curves are quadratic Béziers through the drag points, and Bend is a single
+  parabolic bulge. These approximate the original's conic routines.
+- Text uses a built-in 8x8 font at 1x, 2x and 3x instead of Amiga disk fonts.
+- The LightTable fades layers toward the background color; DeluxePaint V
+  added black, which is the same on a black background.
+- The number keys step and play frames, as in DeluxePaint V; DeluxePaint I
+  used them to change the color's red, green and blue.
+- Print is replaced by **Export PNG**, and file requesters are the system's
+  own dialogs.
+
+## Testing without a window
+
+```sh
+target/debug/DeluxePaint --snapshot out.png "click 982 88; drag 200 150 400 300" [1024x720]
+```
+
+This plays a script of mouse and key events (see `snapshot.rs` for the
+commands) into a fresh DeluxePaint with an 800x600 picture, in a window of
+the given size, and writes the window to a PNG. Coordinates are logical
+window pixels.

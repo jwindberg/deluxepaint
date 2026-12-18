@@ -1,0 +1,8 @@
+[package]
+name = "dpaint-engine"
+description = "DeluxePaint's painting engine: indexed bitmaps, brushes, paint modes, IFF ILBM"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
