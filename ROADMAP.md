@@ -13,8 +13,11 @@ the interface of a modern desktop paint program.
 | 3 | Animation | Done |
 | 4 | File formats | Done |
 | 5 | Colour mixer | Done |
-| 6 | Macros | Planned |
-| 7 | RGB (true-colour) pictures | Planned, low priority |
+| 6 | Modern essentials and more formats | Next |
+| 7 | Fonts | Planned |
+| 8 | Pattern and texture fills | Planned |
+| 9 | Macros | Planned, low priority |
+| 10 | RGB (true-colour) pictures | Planned, low priority |
 
 ### 1. Painting core: done
 
@@ -71,7 +74,7 @@ Done alongside it:
 - Amiga files: extra half-brite opens with its 64 colours; HAM and 24-bit
   IFF pictures, brushes and animations open converted to 256 colours (the
   CD's fish AnimBrushes and HAM pictures). Only reading: the Amiga's
-  display modes are not emulated, and phase 7 would open these in full
+  display modes are not emulated, and phase 10 would open these in full
   colour.
 - Save As offers IFF, PNG, GIF, JPEG and BMP; the extension chooses.
   File ▸ Export PNG (Ctrl+E) is gone.
@@ -81,8 +84,7 @@ Done alongside it:
   Save as IFF instead.
 - Anim ▸ Save writes animated GIFs; brushes save as PNG or GIF with their
   transparent colour.
-- Not done, undecided: WebP (and animated WebP), APNG, IFF PBM (PC
-  DeluxePaint II), PCX, TIFF.
+- More formats moved to phase 6.
 
 ### 5. Colour mixer: done
 
@@ -101,15 +103,47 @@ button on the colour indicator).
 - Left out: the Arrange requester (the mixer shows all 256 slots at
   once) and the Grid switch (the palette's slots are always edged).
 
-### 6. Macros: planned
+### 6. Modern essentials and more formats: next
+
+What a modern paint program is expected to have, and the rest of the
+file formats.
+
+- Multi-level undo and redo (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y), with a
+  limit on memory. DeluxePaint kept one step.
+- The system clipboard: copy the brush (or the picture) as an image for
+  other programs, and paste an image in as a brush, its colours matched
+  to the palette.
+- File ▸ Open Recent.
+- Preferences kept between runs in the per-user data folder: View menu
+  settings, dither, window size and place, last folders.
+- Print, through the system's print dialog where there is one.
+- More formats, opening and saving through Save As: WebP (and animated
+  WebP), APNG, TIFF, PCX, IFF PBM (PC DeluxePaint II).
+- Installers: an app bundle or installer for Linux, Mac and Windows, with
+  the program's icon and file associations.
+
+### 7. Fonts: planned
+
+- Real fonts for the Text tool: the system's fonts (TrueType and
+  OpenType) at any size, instead of the built-in 8×8 font.
+- Colour fonts, DeluxePaint V's own (the CD's Kara fonts).
+
+### 8. Pattern and texture fills: planned
+
+DeluxePaint V's pattern and texture fills, with the CD's patterns and
+textures.
+
+### 9. Macros: planned, low priority
+
+The user put these behind the other phases (2026-12-17).
+
 
 DeluxePaint V's macros were ARexx scripts; this needs its own
 equivalent.
 
-### 7. RGB (true-colour) pictures: planned, low priority
+### 10. RGB (true-colour) pictures: planned, low priority
 
-Deprioritized by the user (2026-12-17): after the colour mixer and macros,
-if at all.
+Deprioritized by the user (2026-12-17): last, if at all.
 
 
 Each picture is either indexed (up to 256 palette colours, as now) or
@@ -133,10 +167,8 @@ Not on the plan unless asked for:
 - Per-frame palettes (multiple-palette animations).
 - Metamorphosis AnimBrushes (morphing one brush into another, with
   Brush ▸ Spare).
-- Pattern and texture fills (the CD's patterns and textures).
 - The paint media: oil, chalk, felt-tip, watercolour. On the CD these are
   compiled Amiga programs, so they would be rewritten from the manual.
-- Colour fonts (the CD's Kara fonts).
 - Corral brush pickup.
 - Pressure-sensitive tablets.
 
