@@ -174,6 +174,7 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             Some("movetrails") => dp.run_move(crate::movereq::Paint::Trails),
             Some("goframe") => dp.go_frame((n(1) - 1).max(0) as usize),
             Some("library") => println!("library: {:?}", crate::library::folder(w[1])),
+            Some("savepal") => crate::files::save_palette(&mut dp, std::path::Path::new(w[1])),
             Some("loadpal") => crate::files::load_palette(&mut dp, std::path::Path::new(w[1])),
             Some("loadbrush") => crate::files::load_brush(&mut dp, std::path::Path::new(w[1])),
             Some("loadanim") => crate::files::load_anim(&mut dp, std::path::Path::new(w[1])),

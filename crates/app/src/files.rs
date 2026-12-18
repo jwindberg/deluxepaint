@@ -310,6 +310,19 @@ pub fn load_brush(dp: &mut Dp, p: &Path) {
     }
 }
 
+/// A palette file's `SETU` chunk: which Color Set slots hold a color.
+fn set_used_chunk(data: &[u8]) -> Option<[u8; 32]> {
+    let mut pos = 12;
+    while pos + 8 <= data.len() {
+        let len = u32::from_be_bytes(data[pos + 4..pos + 8].try_into().ok()?) as usize;
+        if &data[pos..pos + 4] == b"SETU" && len == 32 {
+            return data.get(pos + 8..pos + 40)?.try_into().ok();
+        }
+        pos += 8 + len + (len & 1);
+    }
+    None
+}
+
 /// Opens a palette: a DeluxePaint palette file (an ILBM with no picture),
 /// or any picture or brush, whose colors are taken.
 pub fn load_palette(dp: &mut Dp, path: &Path) {
@@ -320,18 +333,29 @@ pub fn load_palette(dp: &mut Dp, path: &Path) {
     match ilbm {
         Some(i) => {
             dp.load_palette(&i.colors, &i.ranges);
+            // A Color Set: the colors past the palette fill the mixer's
+            // spare slots, those its SETU chunk marks (all without one).
+            let used = std::fs::read(path).ok().and_then(|d| set_used_chunk(&d));
+            for (k, &c) in i.colors.iter().enumerate().skip(dp.n_colors) {
+                if used.is_none_or(|u| u[k / 8] & (0x80 >> (k % 8)) != 0) {
+                    dp.set_color(k, c);
+                    dp.set_used[k] = true;
+                }
+            }
             dp.pal_path = Some(path.to_path_buf());
         }
         None => dp.message(" Not a palette:", &file_name(path)),
     }
 }
 
-fn save_palette(dp: &mut Dp, path: &Path) {
+pub fn save_palette(dp: &mut Dp, path: &Path) {
     let (xa, ya, camg) = aspect(dp);
+    // The palette, and the mixer's spare colors after it (a Color Set).
+    let n = (0..256).rev().find(|&i| dp.slot_used(i)).map_or(dp.n_colors, |i| i + 1);
     let ilbm = Ilbm {
         bitmap: Bitmap::new(0, 0, 0),
-        depth: dp.fmt.depth as u8,
-        colors: dp.colors[..dp.n_colors].to_vec(),
+        depth: (dp.fmt.depth as u8).max(quantize::depth_for(n) as u8),
+        colors: dp.colors[..n].to_vec(),
         ranges: dp.ranges.iter().filter(|r| r.low < r.high).copied().collect(),
         masking: iff::MSK_NONE,
         transparent: 0,
@@ -341,7 +365,21 @@ fn save_palette(dp: &mut Dp, path: &Path) {
         page_h: dp.canvas.h as i16,
         camg,
     };
-    match std::fs::write(path, iff::write_ilbm(&ilbm)) {
+    // Which spare slots hold a color, in a chunk of this program's own
+    // (`SETU`: a bit a slot); other programs skip it.
+    let mut data = iff::write_ilbm(&ilbm);
+    let mut bits = [0u8; 32];
+    for k in 0..n {
+        if dp.slot_used(k) {
+            bits[k / 8] |= 0x80 >> (k % 8);
+        }
+    }
+    data.extend_from_slice(b"SETU");
+    data.extend_from_slice(&32u32.to_be_bytes());
+    data.extend_from_slice(&bits);
+    let len = (data.len() - 8) as u32;
+    data[4..8].copy_from_slice(&len.to_be_bytes());
+    match std::fs::write(path, data) {
         Ok(()) => dp.pal_path = Some(path.to_path_buf()),
         Err(_) => dp.message(" Couldn't Save to file:", &file_name(path)),
     }

@@ -113,6 +113,8 @@ pub enum Capture {
     Strip,
     Menu,
     Requester,
+    /// The Color Mixer.
+    Mixer,
     Nothing,
 }
 
@@ -183,6 +185,12 @@ pub struct Dp {
     pub load_br_colors: [Rgb; MAX_COLORS],
     /// The last palette file opened or saved.
     pub pal_path: Option<PathBuf>,
+    /// The Color Mixer (`mixer.rs`): kept while hidden.
+    pub mixer: Option<Box<crate::mixer::Mixer>>,
+    pub mixer_shown: bool,
+    /// Color Set slots past the palette that hold a color (their colors
+    /// are in `colors`).
+    pub set_used: [bool; MAX_COLORS],
     /// Full-color pictures are dithered as they open (File menu).
     pub dither: bool,
     /// Files the user was told a save loses something in (`files.rs`).
@@ -427,6 +435,9 @@ impl Dp {
             load_br_colors: colors,
             pal_path: None,
             dither: true,
+            mixer: None,
+            mixer_shown: false,
+            set_used: [false; MAX_COLORS],
             warned: Default::default(),
             pending_save: None,
             saved_hash: 0,
@@ -3445,7 +3456,7 @@ impl Dp {
                 'M' => self.show_move(),
                 'N' => self.show_camera(),
                 'n' => self.center_point(mx, my),
-                'p' => self.show_palette(),
+                'p' => self.toggle_mixer(),
                 'q' => self.new_imode(IMode::Curve1),
                 'r' => self.new_imode(IMode::Rect),
                 'R' => self.new_imode(IMode::FRect),
@@ -3489,10 +3500,7 @@ impl Dp {
             }
         }
         self.text.blink = self.text.blink.wrapping_add(1);
-    }
-
-    pub fn show_palette(&mut self) {
-        self.requester = Some(Requester::palette(self));
+        self.mixer_follow();
     }
 
     pub fn do_sym_req(&mut self) {
@@ -3606,7 +3614,7 @@ impl Dp {
             Cmd::Save => self.requests.push(Request::SavePicture),
             Cmd::SaveAs => self.requests.push(Request::SavePictureAs),
             Cmd::SymCenter => self.new_imode(IMode::SymCent),
-            Cmd::Palette => self.show_palette(),
+            Cmd::Palette => self.toggle_mixer(),
             Cmd::UseBrushPalette => self.use_br_palette(),
             Cmd::RestorePalette => self.restore_palette(),
             Cmd::DefaultPalette => self.default_palette(),

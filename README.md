@@ -177,15 +177,35 @@ A picture named on the command line is opened at start.
   outlines, Fill Type for the Fill tool and filled shapes, the airbrush and
   grid settings and the symmetry dialog. In the color
   grid, the left button picks the foreground color and the right button picks
-  the background. Right-clicking the color display opens the palette.
+  the background. Right-clicking the color display opens the Color Mixer.
 - **Safety**: quitting (or closing the window), New, Open and Anim ▸ Open
   ask first when the picture or animation has unsaved changes: Save…,
   Don't Save or Cancel. Undoing back to the saved state counts as no
   change. Clearing (the trash can, `K`) and going down to fewer colors when
   that changes pixels also ask first.
+- **Color Mixer** (Picture ▸ Color Mixer, `p`, or the right button on the
+  color display): a panel that stays up while you paint, as in DeluxePaint
+  V. `p` hides it and keeps its mixing area; OK or Cancel close it.
+  - The **Color Set** has 256 slots: the palette first (edged white), then
+    spare colors to try things with (edged blue); empty slots are checked.
+    A spare color paints as the palette color nearest it.
+  - RGB and HSV sliders (H in degrees, S and V in percent) change the
+    current slot, and the picture with it.
+  - Copy, Exchange and Spread (through HSV) take the next slot clicked.
+    Select, Alt-click and Shift-click choose several slots; Delete empties
+    the spare ones. Scale turns old 4-bit colors into full ones. Undo
+    takes back the last change and Revert everything since the mixer
+    opened.
+  - The **mixing area** is wet paint: paint in it with any color and the
+    colors blend as you push them. Click a well at either end to drop the
+    current color in: two wells blend across the area. Copy then a click
+    clears the area to the color, and Pick then a click puts a color from
+    the area into the current slot.
+  - Range, 1–8, Reverse and Speed set the color-cycling ranges as before.
 - **Palettes**: Picture ▸ Color Control ▸ Open Palette… takes the colors of
   a DeluxePaint palette file (`.pal`, `.set`: an ILBM with no picture) or of
-  any picture or brush; Restore Palette undoes it. Save Palette… writes one.
+  any picture or brush; Restore Palette undoes it. Save Palette… writes one,
+  with the mixer's spare colors after the palette (a Color Set).
 - **Library**: palettes (grays, hues, pastel, earth, skin, web, PC, Windows,
   Mac, Amiga Workbench, C64, CGA) DeluxePaint V's brushes and two of its
   AnimBrushes (dragon, sweep) come built in. The first time a dialog needs them they are unpacked into the
@@ -215,7 +235,7 @@ A picture named on the command line is opened at start.
 | Ctrl+= Ctrl+− Ctrl+0, Ctrl+wheel | zoom the view in, out, 100%; around the pointer | arrows | scroll |
 | `<` `>` | magnifier zoom | | |
 | `u` | undo | `K` | clear to the background color |
-| `j` | swap to the spare page | `p` | palette |
+| `j` | swap to the spare page | `p` | Color Mixer |
 | `Tab` | color cycling on/off | `F1`–`F8` | paint mode: Matte, Color, Replace, Smear, Shade, Blend, Cycle, Smooth |
 | `Alt+[` `Alt+]` | previous / next range | `F9` / `F10` | hide the status bar / the tool panel |
 | `1` / `2` | previous / next frame | `3` / `Shift+3` | go to frame / go there again |
@@ -248,7 +268,8 @@ A picture named on the command line is opened at start.
   - `icons.rs`: the panel's pen and tool icons, small SVG drawings rendered
     with resvg at the display's resolution
   - `menus.rs`: the menu bar
-  - `requesters.rs`: the palette, Fill Type, symmetry and message dialogs
+  - `requesters.rs`: the Fill Type, symmetry, stencil and message dialogs
+  - `mixer.rs`: the Color Mixer
   - `confirm.rs`: the "Are you sure?" dialogs and unsaved-change tracking
   - `forms.rs`: settings dialogs built from controls (Spacing, Airbrush,
     Grid)

@@ -99,6 +99,14 @@ fn down(dp: &mut Dp, but: u8, x: i32, y: i32) {
         }
         return;
     }
+    if dp.mixer_up() && dp.mixer.as_ref().is_some_and(|m| m.rect().contains(x, y)) {
+        if dp.inside {
+            dp.leave_w();
+        }
+        dp.capture = Some(Capture::Mixer);
+        dp.mixer_mouse(Why::Down, but, x, y);
+        return;
+    }
     if strip::contains(dp, x, y) {
         if dp.inside {
             dp.leave_w();
@@ -168,6 +176,7 @@ fn moved(dp: &mut Dp, but: u8, x: i32, y: i32) {
             dp.scroll_to(vertical, if vertical { y } else { x } - grab)
         }
         Some(Capture::Strip) => strip::mouse_moved(dp, x),
+        Some(Capture::Mixer) => dp.mixer_mouse(Why::Moved, but, x, y),
         Some(Capture::Panel) | Some(Capture::Nothing) => {}
         None => {
             let g = menus::geometry(&dp.menus);
@@ -177,7 +186,9 @@ fn moved(dp: &mut Dp, but: u8, x: i32, y: i32) {
             } else if dp.pending_fill.is_some() {
                 dp.pending_move(x, y);
             } else if dp.requester.is_some() {
-            } else if on_scrollbar(dp, x, y) {
+            } else if on_scrollbar(dp, x, y)
+                || dp.mixer_up() && dp.mixer.as_ref().is_some_and(|m| m.rect().contains(x, y))
+            {
                 if dp.inside {
                     dp.leave_w();
                 }
@@ -209,6 +220,7 @@ fn up(dp: &mut Dp, but: u8, x: i32, y: i32) {
         }
         Capture::Panel => panel::mouse_up(dp),
         Capture::Strip => strip::mouse_up(dp, x, y),
+        Capture::Mixer => dp.mixer_mouse(Why::Up, but, x, y),
         Capture::Pane(p) => dp.pane_mouse(p, Why::Up, but, x, y),
         Capture::Scroll { .. } | Capture::Nothing => {}
     }

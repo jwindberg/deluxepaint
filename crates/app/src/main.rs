@@ -18,6 +18,7 @@ mod forms;
 mod icons;
 mod input;
 mod menus;
+mod mixer;
 mod movereq;
 mod modes;
 mod panel;

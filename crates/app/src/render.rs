@@ -315,7 +315,7 @@ fn status_bar(s: &mut Screen, dp: &Dp) {
     let base = r.y + (STATUS_H + crate::text::ASCENT) / 2 - 1;
     let mode = dpaint_engine::PaintMode::from_index(dp.user_mode).name();
     let mut x = 10;
-    if let Some(h) = dp.move_hint() {
+    if let Some(h) = dp.move_hint().or_else(|| dp.mixer_hint()) {
         s.text(h, x, base, TEXT);
         return;
     }
@@ -551,6 +551,7 @@ pub fn compose(dp: &Dp, s: &mut Screen) {
     if dp.status_showing {
         status_bar(s, dp);
     }
+    crate::mixer::draw(s, dp);
     let g = menus::geometry(&dp.menus);
     menus::draw(s, &dp.menus, &g, &dp.menu);
     requesters::draw(s, dp);

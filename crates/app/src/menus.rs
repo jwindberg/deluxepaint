@@ -223,7 +223,7 @@ pub fn build() -> Vec<Menu> {
             items: vec![
                 it("Canvas Size…", "", Cmd::CanvasSize),
                 it("Scale Picture…", "", Cmd::ScalePicture),
-                sep(it("Palette…", "P", Cmd::Palette)),
+                sep(it("Color Mixer", "P", Cmd::Palette)),
                 it("Previous Range", "Alt+[", Cmd::PrevRange),
                 it("Next Range", "Alt+]", Cmd::NextRange),
                 sub(

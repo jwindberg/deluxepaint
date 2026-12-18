@@ -226,7 +226,7 @@ pub fn mouse_up(dp: &mut Dp) {
         Part::Tools => act_button(dp, but, n),
         Part::ColorDisplay => {
             if but == 2 {
-                dp.show_palette();
+                dp.show_mixer();
             } else {
                 dp.new_imode(IMode::ReadPix);
             }

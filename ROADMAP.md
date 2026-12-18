@@ -12,7 +12,7 @@ the interface of a modern desktop paint program.
 | 2 | Effect menu | Done |
 | 3 | Animation | Done |
 | 4 | File formats | Done |
-| 5 | Colour mixer | Planned |
+| 5 | Colour mixer | Done |
 | 6 | Macros | Planned |
 | 7 | RGB (true-colour) pictures | Planned, low priority |
 
@@ -84,9 +84,22 @@ Done alongside it:
 - Not done, undecided: WebP (and animated WebP), APNG, IFF PBM (PC
   DeluxePaint II), PCX, TIFF.
 
-### 5. Colour mixer: planned
+### 5. Colour mixer: done
 
-DeluxePaint V's colour mixer.
+DeluxePaint V's Colour Mixer replaces the old palette dialog: a panel
+that stays up while you paint (`p`, Picture ▸ Color Mixer, the right
+button on the colour indicator).
+
+- The 256-slot Colour Set: the palette, then spare colours (a spare
+  colour paints as the nearest palette colour). Palette files keep the
+  spare colours.
+- RGB and HSV sliders; Copy, Exchange, Spread, Select (and Alt- and
+  Shift-click), Delete, Pick, Scale, Undo, Revert.
+- The mixing area: wet-paint blending, wells at either end, Copy to clear
+  it, Pick to take a colour from it.
+- The ranges' colours, speed and direction, as in the old dialog.
+- Left out: the Arrange requester (the mixer shows all 256 slots at
+  once) and the Grid switch (the palette's slots are always edged).
 
 ### 6. Macros: planned
 

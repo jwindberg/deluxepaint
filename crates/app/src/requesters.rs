@@ -1,15 +1,15 @@
-//! Dialogs: the palette tool (PALETTE.C, DOPALETT.C), the symmetry
-//! requester (SYMREQ.C), DeluxePaint V's Fill Type requester and messages.
+//! Dialogs: the symmetry requester (SYMREQ.C), DeluxePaint V's Fill Type
+//! requester, the Make Stencil requester and messages. The palette tool
+//! is the Color Mixer (`mixer.rs`).
 
 use dpaint_engine::Rect;
-use dpaint_engine::cycle::{MAX_CYCLES, Range};
+use dpaint_engine::cycle::MAX_CYCLES;
 use dpaint_engine::filltype::{Dither, FillStyle, FillType, Gradient};
-use dpaint_engine::palette::{self, Hsv, MAX_COLORS, Rgb};
 
 use crate::dp::{Dp, Key, MBAR_H, Why};
 use crate::forms::{self, FormReq, Outcome};
 use crate::screen::{
-    STENCIL, ACCENT, ACCENT_TEXT, BAR, BORDER, BUTTON, DARK, DISABLED, FACE, SHADOW, Screen, TEXT, WHITE,
+    STENCIL, ACCENT, ACCENT_TEXT, BAR, BORDER, BUTTON, DISABLED, FACE, SHADOW, Screen, TEXT, WHITE,
 };
 use crate::text;
 
@@ -33,28 +33,6 @@ pub fn index_from_rate(n: i32) -> i32 {
     0
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum PalMode {
-    Normal,
-    Spread,
-    Exchange,
-    Copy,
-    Range,
-}
-
-pub struct PaletteReq {
-    x: i32,
-    y: i32,
-    cur: usize,
-    mode: PalMode,
-    range: usize,
-    hsv: Hsv,
-    undo: [Rgb; MAX_COLORS],
-    orig: [Rgb; MAX_COLORS],
-    orig_ranges: [Range; MAX_CYCLES],
-    drag: Option<usize>,
-}
-
 #[derive(Clone, Copy)]
 pub struct FillReq {
     x: i32,
@@ -72,7 +50,6 @@ pub struct SymReq {
 }
 
 pub enum Requester {
-    Palette(PaletteReq),
     Symmetry(SymReq),
     Fill(FillReq),
     Form(FormReq),
@@ -174,86 +151,19 @@ fn dither_rect(i: usize) -> Rect {
     Rect::new(100 + i as i32 * 84, 234, 78, 24)
 }
 
-// The palette dialog's layout, relative to its top-left corner. The
-// controls are PALETTE.C's, arranged as a modern dialog.
-const PAL_H: i32 = 330;
-const TITLE_H: i32 = 30;
-const SL_X: i32 = 44;
-const SL_W: i32 = 176;
-const SL_Y: i32 = 46;
-const SL_DY: i32 = 24;
-const SL_H: i32 = 14;
-const SW_X: i32 = 266;
-const SW_Y: i32 = 46;
-const SPEED: Rect = Rect {
-    x: 76,
-    y: 262,
-    w: 144,
-    h: SL_H,
-};
-const SLIDER_MAX: [i32; 6] = [255; 6];
-const SLIDER_NAMES: [&str; 6] = ["R", "G", "B", "H", "S", "V"];
-
-fn slider_rect(i: usize) -> Rect {
-    Rect::new(SL_X, SL_Y + i as i32 * SL_DY, SL_W, SL_H)
-}
+pub(crate) const TITLE_H: i32 = 30;
 
 /// The swatch grid for n colors: columns, rows and cell size. Colors run
 /// down the columns, as in DeluxePaint's panel.
 fn swatch_grid(n: usize) -> (i32, i32, i32, i32) {
     match n {
-        0..=32 => (((n + 7) / 8) as i32, n.min(8) as i32, 34, 17),
+        0..=32 => (n.div_ceil(8) as i32, n.min(8) as i32, 34, 17),
         64 => (8, 8, 20, 17),
         128 => (16, 8, 16, 17),
         _ => (16, 16, 16, 9),
     }
 }
-
-fn swatch_rect(n: usize, i: usize) -> Rect {
-    let (_, rows, w, h) = swatch_grid(n);
-    let i = i as i32;
-    Rect::new(SW_X + (i / rows) * w, SW_Y + (i % rows) * h, w, h)
-}
-
-/// The dialog's width for n colors.
-fn pal_w(n: usize) -> i32 {
-    let (cols, _, w, _) = swatch_grid(n);
-    (SW_X + (cols * w).max(136) + 18).max(420)
-}
-
-struct Button {
-    label: &'static str,
-    r: Rect,
-}
-
-const RANGE_BUT: usize = 4;
-const REV_BUT: usize = 12;
-const CANCEL_BUT: usize = 13;
-const UNDO_BUT: usize = 14;
-const OK_BUT: usize = 15;
 const RANGE_LABELS: [&str; 8] = ["1", "2", "3", "4", "5", "6", "7", "8"];
-
-fn pal_buttons(n: usize) -> Vec<Button> {
-    let w = pal_w(n);
-    let b = |label, x, y, w| Button {
-        label,
-        r: Rect::new(x, y, w, 24),
-    };
-    let mut v = vec![
-        b("Spread", 16, 194, 72),
-        b("Exchange", 94, 194, 80),
-        b("Copy", 180, 194, 60),
-        b("Range", 16, 228, 60),
-    ];
-    for (i, l) in RANGE_LABELS.iter().enumerate() {
-        v.push(b(l, 82 + i as i32 * 27, 228, 24));
-    }
-    v.push(b("Reverse", 262, 258, 70));
-    v.push(b("Cancel", w - 268, PAL_H - 38, 80));
-    v.push(b("Undo", w - 182, PAL_H - 38, 80));
-    v.push(b("OK", w - 96, PAL_H - 38, 80));
-    v
-}
 
 // The symmetry dialog.
 const SYM_W: i32 = 280;
@@ -296,23 +206,6 @@ const SYM_OK: Rect = Rect {
 };
 
 impl Requester {
-    pub fn palette(dp: &Dp) -> Requester {
-        let cur = dp.ps.fg as usize;
-        let (x, y) = centered(dp, pal_w(dp.n_colors), PAL_H);
-        Requester::Palette(PaletteReq {
-            x,
-            y,
-            cur,
-            mode: PalMode::Normal,
-            range: dp.cur_range,
-            hsv: palette::rgb_to_hsv(dp.colors[cur]),
-            undo: dp.colors,
-            orig: dp.colors,
-            orig_ranges: dp.ranges,
-            drag: None,
-        })
-    }
-
     pub fn symmetry(dp: &Dp) -> Requester {
         let (x, y) = centered(dp, SYM_W, SYM_H);
         Requester::Symmetry(SymReq {
@@ -396,7 +289,6 @@ pub(crate) fn hslider(s: &mut Screen, r: Rect, v: i32, max: i32) {
 pub fn draw(s: &mut Screen, dp: &Dp) {
     match &dp.requester {
         None => {}
-        Some(Requester::Palette(p)) => draw_palette(s, dp, p),
         Some(Requester::Fill(f)) => draw_fill(s, dp, f),
         Some(Requester::Form(f)) => forms::draw(s, f),
         Some(Requester::Stencil(q)) => draw_stencil(s, dp, q),
@@ -430,200 +322,6 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
     }
 }
 
-fn draw_palette(s: &mut Screen, dp: &Dp, p: &PaletteReq) {
-    let n = dp.n_colors;
-    let r = Rect::new(p.x, p.y, pal_w(n), PAL_H);
-    window(s, r, "Color Palette");
-    let at = |b: Rect| Rect::new(r.x + b.x, r.y + b.y, b.w, b.h);
-    let c = dp.colors[p.cur];
-    let vals = [
-        palette::red(c) as i32,
-        palette::green(c) as i32,
-        palette::blue(c) as i32,
-        p.hsv.h,
-        p.hsv.s,
-        p.hsv.v,
-    ];
-    for i in 0..6 {
-        let sr = at(slider_rect(i));
-        s.text(SLIDER_NAMES[i], r.x + 18, sr.y + 11, TEXT);
-        hslider(s, sr, vals[i], SLIDER_MAX[i]);
-        s.text(&vals[i].to_string(), sr.right() + 10, sr.y + 11, TEXT);
-    }
-    // The palette swatches.
-    for i in 0..n {
-        let sw = at(swatch_rect(n, i));
-        s.fill_rect(Rect::new(sw.x + 1, sw.y + 1, sw.w - 2, sw.h - 2), i as u8);
-    }
-    // The current range, marked beside its colors.
-    let rg = dp.ranges[p.range];
-    if rg.high > rg.low {
-        for i in rg.low as usize..=(rg.high as usize).min(n - 1) {
-            let sw = at(swatch_rect(n, i));
-            let h = (sw.h - 8).max(3);
-            let y = sw.y + (sw.h - h) / 2;
-            s.fill_rect(Rect::new(sw.x + 2, y, 3, h), DARK);
-            s.fill_rect(Rect::new(sw.x + 3, y + 1, 1, h - 2), WHITE);
-        }
-    }
-    let cur = at(swatch_rect(n, p.cur));
-    s.frame(cur, DARK);
-    s.frame(Rect::new(cur.x + 1, cur.y + 1, cur.w - 2, cur.h - 2), WHITE);
-    // The current color, large, under the swatches.
-    let (cols, _, cw, _) = swatch_grid(n);
-    let big = Rect::new(r.x + SW_X, r.y + 194, (cols * cw).max(136), 24);
-    s.fill_rect(big, p.cur as u8);
-    s.frame(big, BORDER);
-    for (i, b) in pal_buttons(n).iter().enumerate() {
-        let on = match i {
-            0 => p.mode == PalMode::Spread,
-            1 => p.mode == PalMode::Exchange,
-            2 => p.mode == PalMode::Copy,
-            3 => p.mode == PalMode::Range,
-            RANGE_BUT..REV_BUT => p.range == i - RANGE_BUT,
-            REV_BUT => dp.ranges[p.range].reverse,
-            _ => false,
-        };
-        button(s, b.label, at(b.r), on, i == OK_BUT);
-    }
-    // Cycling speed of the chosen range.
-    let sp = at(SPEED);
-    s.text("Speed", r.x + 18, sp.y + 11, TEXT);
-    hslider(s, sp, speed_index(dp.ranges[p.range].rate), 64);
-    if dp.ranges[p.range].rate == 0 {
-        s.text("off", sp.right() + 10, sp.y + 11, DISABLED);
-    }
-    let hint = match p.mode {
-        PalMode::Normal => "",
-        PalMode::Range => "Click the other end of the range",
-        _ => "Click the second color",
-    };
-    s.text(hint, r.x + 18, r.bottom() - 21, DISABLED);
-}
-
-fn set_from_rgb(dp: &mut Dp, p: &mut PaletteReq, c: Rgb) {
-    dp.set_color(p.cur, c);
-    p.hsv = palette::rgb_to_hsv(c);
-}
-
-/// Picks a palette square, finishing Spread, Ex, Copy or Range
-/// (`ResetColor`).
-fn pick_color(dp: &mut Dp, p: &mut PaletteReq, id: usize) {
-    p.undo = dp.colors;
-    let prev = p.cur;
-    match p.mode {
-        PalMode::Normal => {}
-        PalMode::Copy => dp.set_color(id, dp.colors[prev]),
-        PalMode::Exchange => {
-            let (a, b) = (dp.colors[prev], dp.colors[id]);
-            dp.set_color(prev, b);
-            dp.set_color(id, a);
-        }
-        PalMode::Spread => {
-            let mut first = palette::rgb_to_hsv(dp.colors[prev]);
-            let mut last = palette::rgb_to_hsv(dp.colors[id]);
-            if last.s == 0 {
-                last.h = first.h;
-            }
-            if first.s == 0 {
-                first.h = last.h;
-            }
-            if last.v == 0 {
-                last.s = first.s;
-            }
-            if first.v == 0 {
-                first.s = last.s;
-            }
-            let mut dh = last.h - first.h;
-            let main_arc = 128 + 256 / 12;
-            if dh > main_arc {
-                dh -= 256;
-            }
-            if dh < -main_arc {
-                dh += 256;
-            }
-            let (ds, dv) = (last.s - first.s, last.v - first.v);
-            let lim = id as i32 - prev as i32;
-            if lim != 0 {
-                let di = lim.signum();
-                let mut i = 0;
-                while i != lim {
-                    let h = (first.h + dh * i / lim).rem_euclid(256);
-                    let c = palette::hsv_to_rgb(Hsv {
-                        h,
-                        s: first.s + ds * i / lim,
-                        v: first.v + dv * i / lim,
-                    });
-                    dp.set_color((prev as i32 + i) as usize, c);
-                    i += di;
-                }
-            }
-        }
-        PalMode::Range => {
-            let r = &mut dp.ranges[p.range];
-            r.low = prev.min(id) as u8;
-            r.high = prev.max(id) as u8;
-        }
-    }
-    p.mode = PalMode::Normal;
-    p.cur = id;
-    p.hsv = palette::rgb_to_hsv(dp.colors[id]);
-    dp.cp_chg_col(id as u8);
-}
-
-fn slider_value(i: usize, x: i32) -> i32 {
-    let r = slider_rect(i);
-    ((x - r.x) * SLIDER_MAX[i] + r.w / 2) / r.w
-}
-
-fn set_slider(dp: &mut Dp, p: &mut PaletteReq, i: usize, x: i32) {
-    let v = slider_value(i, x).clamp(0, SLIDER_MAX[i]);
-    let c = dp.colors[p.cur];
-    match i {
-        0 => set_from_rgb(
-            dp,
-            p,
-            palette::rgb(v as u8, palette::green(c), palette::blue(c)),
-        ),
-        1 => set_from_rgb(
-            dp,
-            p,
-            palette::rgb(palette::red(c), v as u8, palette::blue(c)),
-        ),
-        2 => set_from_rgb(
-            dp,
-            p,
-            palette::rgb(palette::red(c), palette::green(c), v as u8),
-        ),
-        _ => {
-            match i {
-                3 => p.hsv.h = v,
-                4 => p.hsv.s = v,
-                _ => p.hsv.v = v,
-            }
-            dp.set_color(p.cur, palette::hsv_to_rgb(p.hsv));
-        }
-    }
-}
-
-/// The speed slider: 0 is off, 1..=64 the logarithmic rates.
-fn speed_index(rate: i32) -> i32 {
-    if rate <= 0 { 0 } else { index_from_rate(rate) + 1 }
-}
-
-fn set_speed(dp: &mut Dp, p: &PaletteReq, x: i32) {
-    let idx = ((x - SPEED.x) * 64 + SPEED.w / 2) / SPEED.w;
-    dp.ranges[p.range].rate = match idx.clamp(0, 64) {
-        0 => 0,
-        i => rate_from_index(i - 1),
-    };
-}
-
-fn close_palette(dp: &mut Dp) {
-    dp.set_cyc_paint();
-    dp.requester = None;
-}
-
 /// The mouse while a requester is open.
 pub fn mouse(dp: &mut Dp, why: Why, _but: u8, x: i32, y: i32) {
     let Some(req) = dp.requester.take() else {
@@ -632,71 +330,6 @@ pub fn mouse(dp: &mut Dp, why: Why, _but: u8, x: i32, y: i32) {
     let mut req = req;
     let mut keep = true;
     match &mut req {
-        Requester::Palette(p) => {
-            let (lx, ly) = (x - p.x, y - p.y);
-            match why {
-                Why::Down => {
-                    for i in 0..6 {
-                        let r = slider_rect(i);
-                        if Rect::new(r.x - 6, r.y - 4, r.w + 12, r.h + 8).contains(lx, ly) {
-                            p.undo = dp.colors;
-                            p.drag = Some(i);
-                            set_slider(dp, p, i, lx);
-                        }
-                    }
-                    if Rect::new(SPEED.x - 6, SPEED.y - 4, SPEED.w + 12, SPEED.h + 8)
-                        .contains(lx, ly)
-                    {
-                        p.drag = Some(6);
-                        set_speed(dp, p, lx);
-                    }
-                    let n = dp.n_colors;
-                    if let Some(id) = (0..n).find(|&i| swatch_rect(n, i).contains(lx, ly)) {
-                        pick_color(dp, p, id);
-                    }
-                }
-                Why::Moved | Why::Looped => match p.drag {
-                    Some(6) => set_speed(dp, p, lx),
-                    Some(i) => set_slider(dp, p, i, lx),
-                    None => {}
-                },
-                Why::Up => {
-                    if p.drag.take().is_none() {
-                        for (i, b) in pal_buttons(dp.n_colors).iter().enumerate() {
-                            if !b.r.contains(lx, ly) {
-                                continue;
-                            }
-                            match i {
-                                0 => p.mode = toggle(p.mode, PalMode::Spread),
-                                1 => p.mode = toggle(p.mode, PalMode::Exchange),
-                                2 => p.mode = toggle(p.mode, PalMode::Copy),
-                                3 => p.mode = toggle(p.mode, PalMode::Range),
-                                RANGE_BUT..REV_BUT => {
-                                    p.range = i - RANGE_BUT;
-                                    dp.set_cur_range(p.range);
-                                }
-                                REV_BUT => {
-                                    let r = &mut dp.ranges[p.range];
-                                    r.reverse = !r.reverse;
-                                }
-                                CANCEL_BUT => {
-                                    dp.load_colors(&p.orig);
-                                    dp.ranges = p.orig_ranges;
-                                    keep = false;
-                                }
-                                UNDO_BUT => undo_palette(dp, p),
-                                _ => keep = false,
-                            }
-                        }
-                    }
-                }
-            }
-            if !keep {
-                dp.requester = None;
-                close_palette(dp);
-                return;
-            }
-        }
         Requester::Stencil(q) => {
             let (lx, ly) = (x - q.x, y - q.y);
             if why == Why::Up {
@@ -816,17 +449,6 @@ pub fn mouse(dp: &mut Dp, why: Why, _but: u8, x: i32, y: i32) {
     }
 }
 
-fn toggle(cur: PalMode, m: PalMode) -> PalMode {
-    if cur == m { PalMode::Normal } else { m }
-}
-
-fn undo_palette(dp: &mut Dp, p: &mut PaletteReq) {
-    let now = dp.colors;
-    dp.load_colors(&p.undo);
-    p.undo = now;
-    p.hsv = palette::rgb_to_hsv(dp.colors[p.cur]);
-}
-
 /// Keys while a requester is open.
 pub fn key(dp: &mut Dp, k: &Key) {
     if let Some(Requester::Move(_)) = &dp.requester {
@@ -847,35 +469,6 @@ pub fn key(dp: &mut Dp, k: &Key) {
         return;
     };
     match req {
-        Requester::Palette(p) => match k {
-            Key::Char('u') => {
-                let mut p2 = std::mem::replace(
-                    p,
-                    PaletteReq {
-                        x: 0,
-                        y: 0,
-                        cur: 0,
-                        mode: PalMode::Normal,
-                        range: 0,
-                        hsv: Hsv { h: 0, s: 0, v: 0 },
-                        undo: [0; MAX_COLORS],
-                        orig: [0; MAX_COLORS],
-                        orig_ranges: [Range::default(); MAX_CYCLES],
-                        drag: None,
-                    },
-                );
-                undo_palette(dp, &mut p2);
-                dp.requester = Some(Requester::Palette(p2));
-            }
-            Key::Return => close_palette(dp),
-            Key::Esc => {
-                let (o, r) = (p.orig, p.orig_ranges);
-                dp.load_colors(&o);
-                dp.ranges = r;
-                close_palette(dp);
-            }
-            _ => {}
-        },
         Requester::Stencil(q) => match k {
             Key::Return => {
                 let l = q.locked;
