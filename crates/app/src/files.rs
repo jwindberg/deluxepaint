@@ -1,18 +1,33 @@
 //! Loading and saving (DPIO.C, DPIFF.C): pictures and brushes as IFF ILBM,
-//! through the system's file dialogs. Other images load too, fitted to the
-//! palette; Export PNG writes the picture as a PNG.
+//! through the system's file dialogs, and in the usual formats
+//! (`formats.rs`): the extension chooses. A save to a format that loses
+//! something warns first, once for each file.
 
 use std::path::{Path, PathBuf};
 
 use dpaint_engine::anim;
+use dpaint_engine::cycle;
 use dpaint_engine::iff::{self, Ilbm};
-use dpaint_engine::palette::{self, Rgb};
+use dpaint_engine::palette;
+use dpaint_engine::quantize;
 use dpaint_engine::{Bitmap, Brush};
 
+use crate::confirm::{After, Choice, ConfirmReq};
 use crate::dp::{Dp, Request};
+use crate::formats::{self, Format};
+use crate::requesters::Requester;
 
 const ILBM_EXT: [&str; 5] = ["iff", "ilbm", "lbm", "pic", "brush"];
-const IMAGE_EXT: [&str; 6] = ["png", "jpg", "jpeg", "gif", "bmp", "tif"];
+const IMAGE_EXT: [&str; 5] = ["png", "gif", "jpg", "jpeg", "bmp"];
+const ALL_PICTURES: [&str; 10] = ["iff", "ilbm", "lbm", "pic", "brush", "png", "gif", "jpg", "jpeg", "bmp"];
+/// Save As's choices, IFF first.
+const SAVE_FORMATS: [(&str, &[&str]); 5] = [
+    ("IFF ILBM", &["iff", "ilbm", "lbm"]),
+    ("PNG", &["png"]),
+    ("GIF", &["gif"]),
+    ("JPEG", &["jpg", "jpeg"]),
+    ("BMP", &["bmp"]),
+];
 const PAL_EXT: [&str; 3] = ["pal", "set", "iff"];
 const ANIM_EXT: [&str; 3] = ["anim", "anbr", "iff"];
 
@@ -31,22 +46,14 @@ fn aspect(_dp: &Dp) -> (u8, u8, Option<u32>) {
 fn open_dialog(title: &str, dir: Option<&PathBuf>) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new()
         .set_title(title)
+        .add_filter("Pictures", &ALL_PICTURES)
         .add_filter("IFF ILBM", &ILBM_EXT)
-        .add_filter("Images", &IMAGE_EXT)
+        .add_filter("PNG, GIF, JPEG, BMP", &IMAGE_EXT)
         .add_filter("All files", &["*"]);
     if let Some(dir) = dir.and_then(|p| p.parent()) {
         d = d.set_directory(dir);
     }
     d.pick_file()
-}
-
-fn save_dialog(
-    title: &str,
-    current: Option<&PathBuf>,
-    default: &str,
-    ext: &[&str],
-) -> Option<PathBuf> {
-    save_dialog_in(title, current, default, ext, None)
 }
 
 /// A file the program has not used yet: the dialog starts in the
@@ -64,9 +71,21 @@ fn save_dialog_in(
     ext: &[&str],
     kind: Option<&str>,
 ) -> Option<PathBuf> {
-    let mut d = rfd::FileDialog::new()
-        .set_title(title)
-        .add_filter(title, ext);
+    save_dialog_with(title, current, default, &[(title, ext)], kind)
+}
+
+/// A save dialog offering several types; the extension typed chooses.
+fn save_dialog_with(
+    title: &str,
+    current: Option<&PathBuf>,
+    default: &str,
+    filters: &[(&str, &[&str])],
+    kind: Option<&str>,
+) -> Option<PathBuf> {
+    let mut d = rfd::FileDialog::new().set_title(title);
+    for (name, ext) in filters {
+        d = d.add_filter(*name, ext);
+    }
     match current {
         Some(p) => {
             if let Some(dir) = p.parent() {
@@ -84,43 +103,53 @@ fn save_dialog_in(
     d.save_file()
 }
 
-/// Reads a picture file: ILBM, or any image the `image` crate knows,
-/// remapped to the first `n` colors of `pal`.
-pub fn read_picture(path: &Path, pal: &[Rgb], n: usize) -> Result<Ilbm, String> {
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
-    if data.starts_with(b"FORM") {
-        return iff::read_ilbm(&data).map_err(|e| e.to_string());
-    }
-    let img = image::load_from_memory(&data)
-        .map_err(|e| e.to_string())?
-        .to_rgba8();
-    let (w, h) = (img.width() as i32, img.height() as i32);
-    let mut bm = Bitmap::new(w, h, 0);
-    for (x, y, px) in img.enumerate_pixels() {
-        let c = palette::rgb(px[0], px[1], px[2]);
-        bm.set(x as i32, y as i32, palette::nearest(pal, n, c));
-    }
-    Ok(Ilbm {
-        bitmap: bm,
-        depth: n.trailing_zeros() as u8,
-        colors: pal[..n].to_vec(),
-        ranges: Vec::new(),
-        masking: 0,
-        transparent: 0,
-        x_aspect: 10,
-        y_aspect: 11,
-        page_w: w as i16,
-        page_h: h as i16,
-        camg: None,
-    })
+/// A picture as opened: the first frame as an ILBM, any more frames (an
+/// animated GIF) and the time each is shown, in ms.
+pub struct Opened {
+    pub ilbm: Ilbm,
+    pub more: Vec<Bitmap>,
+    pub delay_ms: u32,
 }
 
-fn save_picture(dp: &mut Dp, path: &Path) {
+/// Reads a picture file: IFF ILBM, PNG, GIF, JPEG or BMP, in its own
+/// colors (full-color pictures get the best 256, dithered if asked).
+pub fn read_picture(path: &Path, dither: bool) -> Result<Opened, String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    if data.starts_with(b"FORM") {
+        let ilbm = iff::read_ilbm_with(&data, dither).map_err(|e| e.to_string())?;
+        return Ok(Opened { ilbm, more: Vec::new(), delay_ms: 0 });
+    }
+    let p = formats::read(&data, dither)?;
+    let delay_ms = p.delays.get(1).or(p.delays.first()).copied().unwrap_or(0);
+    let mut frames = p.frames.into_iter();
+    let first = frames.next().ok_or("no picture")?;
+    let ilbm = Ilbm {
+        bitmap: first,
+        depth: quantize::depth_for(p.colors.len()) as u8,
+        colors: p.colors,
+        ranges: Vec::new(),
+        masking: if p.transparent.is_some() { iff::MSK_HAS_TRANSPARENT_COLOR } else { iff::MSK_NONE },
+        transparent: p.transparent.unwrap_or(0) as u16,
+        x_aspect: 1,
+        y_aspect: 1,
+        page_w: p.w as i16,
+        page_h: p.h as i16,
+        camg: None,
+    };
+    Ok(Opened { ilbm, more: frames.collect(), delay_ms })
+}
+
+/// The picture in a format.
+fn encode_picture(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
+    let colors = &dp.colors[..dp.n_colors];
+    if fmt != Format::Iff {
+        return formats::write(fmt, &dp.canvas, colors, None);
+    }
     let (xa, ya, camg) = aspect(dp);
     let ilbm = Ilbm {
         bitmap: dp.canvas.clone(),
         depth: dp.fmt.depth as u8,
-        colors: dp.colors[..dp.n_colors].to_vec(),
+        colors: colors.to_vec(),
         ranges: dp.ranges.to_vec(),
         masking: iff::MSK_NONE,
         transparent: dp.ps.bg as u16,
@@ -130,12 +159,102 @@ fn save_picture(dp: &mut Dp, path: &Path) {
         page_h: dp.canvas.h as i16,
         camg,
     };
-    match std::fs::write(path, iff::write_ilbm(&ilbm)) {
+    Ok(iff::write_ilbm(&ilbm))
+}
+
+/// The animation in a format: an IFF ANIM or an animated GIF.
+fn encode_anim(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
+    let frames: Vec<&Bitmap> = (0..dp.n_frames()).map(|i| dp.frame(i)).collect();
+    match fmt {
+        Format::Gif => formats::write_gif(&frames, &dp.colors[..dp.n_colors], 1000 / dp.anim.fps.max(1), None),
+        Format::Iff => {
+            let (w, h) = (dp.canvas.w, dp.canvas.h);
+            let first = anim_header(dp, w, h, iff::MSK_NONE, dp.ps.bg as u16);
+            let frames: Vec<Bitmap> = frames.into_iter().cloned().collect();
+            let jiffies = (60 / dp.anim.fps.max(1)).max(1);
+            Ok(anim::write_anim(&first, &frames, jiffies))
+        }
+        _ => Err("animations save as IFF ANIM or GIF".into()),
+    }
+}
+
+/// A save that waits on the warning that its format loses something.
+#[derive(Clone, Debug)]
+pub struct PendingSave {
+    pub path: PathBuf,
+    pub anim: bool,
+    pub then: Option<After>,
+}
+
+/// What a save in a format other than IFF drops, worth a warning.
+fn losses(dp: &Dp, fmt: Format) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if fmt == Format::Iff {
+        return v;
+    }
+    // Ranges the user set (or a file brought), not the starting ones.
+    let key = |r: &cycle::Range| (r.low, r.high, r.rate, r.active, r.reverse);
+    let defaults = cycle::default_ranges(dp.n_colors);
+    if dp.ranges.iter().zip(&defaults).any(|(a, b)| key(a) != key(b)) && dp.ranges.iter().any(|r| r.is_set()) {
+        v.push("the color cycling ranges");
+    }
+    if fmt == Format::Jpeg {
+        v.push("exact colors: JPEG approximates them, and has no palette");
+    }
+    v
+}
+
+/// Saves the picture (or with `anim` the animation) in the format its
+/// extension names. If that format loses something, it asks first, once
+/// for each file. `then` goes on after the save (`confirm.rs`).
+fn save_doc(dp: &mut Dp, path: PathBuf, anim: bool, then: Option<After>) {
+    let fmt = Format::of(&path).unwrap_or(Format::Iff);
+    if anim && !matches!(fmt, Format::Iff | Format::Gif) {
+        dp.message(" Animations save as ANIM or GIF:", &file_name(&path));
+        return;
+    }
+    let lost = losses(dp, fmt);
+    if !lost.is_empty() && !dp.warned.contains(&path) {
+        let mut lines = vec![format!("Saving {} as {} loses", file_name(&path), fmt.name())];
+        lines.extend(lost.iter().map(|l| format!("  •  {l}")));
+        lines.push("IFF keeps everything. This is asked once for each file.".into());
+        dp.pending_save = Some(PendingSave { path, anim, then });
+        dp.requester = Some(Requester::Confirm(ConfirmReq {
+            after: After::LossySave,
+            title: format!("Save as {}", fmt.name()),
+            lines,
+            buttons: vec![("Cancel", Choice::Cancel), ("Save as IFF…", Choice::Save), ("Save", Choice::Go)],
+            down: None,
+        }));
+        return;
+    }
+    write_doc(dp, &path, anim, then);
+}
+
+/// Saves to a file as File ▸ Save would (the snapshot tool).
+pub fn save_to(dp: &mut Dp, path: &Path, anim: bool) {
+    save_doc(dp, path.to_path_buf(), anim, None);
+}
+
+fn write_doc(dp: &mut Dp, path: &Path, anim: bool, then: Option<After>) {
+    let fmt = Format::of(path).unwrap_or(Format::Iff);
+    let data = if anim { encode_anim(dp, fmt) } else { encode_picture(dp, fmt) };
+    match data.and_then(|d| std::fs::write(path, d).map_err(|e| e.to_string())) {
         Ok(()) => {
-            dp.pic_path = Some(path.to_path_buf());
-            // Saving one frame saves only that frame.
-            if dp.n_frames() == 1 {
+            if anim {
+                dp.anim.path = Some(path.to_path_buf());
                 dp.mark_saved();
+            } else {
+                dp.pic_path = Some(path.to_path_buf());
+                // Saving one frame saves only that frame.
+                if dp.n_frames() == 1 {
+                    dp.mark_saved();
+                }
+            }
+            if let Some(a) = then
+                && !dp.modified()
+            {
+                dp.proceed(a);
             }
         }
         Err(_) => dp.message(" Couldn't Save to file:", &file_name(path)),
@@ -144,6 +263,17 @@ fn save_picture(dp: &mut Dp, path: &Path) {
 
 fn save_brush(dp: &mut Dp, path: &Path) {
     let Some(b) = dp.brush.clone() else { return };
+    let fmt = Format::of(path).unwrap_or(Format::Iff);
+    if fmt != Format::Iff {
+        let clear = matches!(fmt, Format::Png | Format::Gif).then_some(b.xpcolor);
+        match formats::write(fmt, &b.pict, &dp.colors[..dp.n_colors], clear)
+            .and_then(|d| std::fs::write(path, d).map_err(|e| e.to_string()))
+        {
+            Ok(()) => dp.brush_path = Some(path.to_path_buf()),
+            Err(_) => dp.message(" Couldn't Save to file:", &file_name(path)),
+        }
+        return;
+    }
     let (xa, ya, camg) = aspect(dp);
     let ilbm = Ilbm {
         bitmap: b.pict.clone(),
@@ -165,8 +295,8 @@ fn save_brush(dp: &mut Dp, path: &Path) {
 }
 
 pub fn load_brush(dp: &mut Dp, p: &Path) {
-    match read_picture(p, &dp.colors, dp.n_colors) {
-        Ok(ilbm) => {
+    match read_picture(p, dp.dither) {
+        Ok(Opened { ilbm, .. }) => {
             let xpc = if ilbm.masking == iff::MSK_HAS_TRANSPARENT_COLOR {
                 ilbm.transparent as u8
             } else {
@@ -220,7 +350,9 @@ fn save_palette(dp: &mut Dp, path: &Path) {
 fn open_anim_dialog(title: &str, dir: Option<&PathBuf>) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new()
         .set_title(title)
+        .add_filter("Animations", &["anim", "anbr", "iff", "gif"])
         .add_filter("IFF ANIM", &ANIM_EXT)
+        .add_filter("GIF", &["gif"])
         .add_filter("All files", &["*"]);
     if let Some(dir) = dir.and_then(|p| p.parent()) {
         d = d.set_directory(dir);
@@ -253,7 +385,7 @@ pub fn load_anim(dp: &mut Dp, path: &Path) {
         dp.message(" Couldn't Open file:", &file_name(path));
         return;
     };
-    match anim::read_anim(&data) {
+    match anim::read_anim_with(&data, dp.dither) {
         Ok(a) => {
             let f = &a.first;
             dp.set_picture(&a.frames[0], &f.colors, &f.ranges, f.depth as u32);
@@ -282,29 +414,26 @@ pub fn load_anim(dp: &mut Dp, path: &Path) {
     }
 }
 
-fn save_anim(dp: &mut Dp, path: &Path) {
-    let (w, h) = (dp.canvas.w, dp.canvas.h);
-    let first = anim_header(dp, w, h, iff::MSK_NONE, dp.ps.bg as u16);
-    let frames: Vec<Bitmap> = (0..dp.n_frames()).map(|i| dp.frame(i).clone()).collect();
-    let jiffies = (60 / dp.anim.fps.max(1)).max(1);
-    match std::fs::write(path, anim::write_anim(&first, &frames, jiffies)) {
-        Ok(()) => {
-            dp.anim.path = Some(path.to_path_buf());
-            dp.mark_saved();
-        }
-        Err(_) => dp.message(" Couldn't Save to file:", &file_name(path)),
-    }
-}
-
 /// Opens an AnimBrush: its cels, with their transparent color.
 pub fn load_anim_brush(dp: &mut Dp, path: &Path) {
     let Ok(data) = std::fs::read(path) else {
         dp.message(" Couldn't Open file:", &file_name(path));
         return;
     };
-    let Ok(a) = anim::read_anim(&data) else {
-        dp.message(" Not an AnimBrush:", &file_name(path));
-        return;
+    let a = match anim::read_anim_with(&data, dp.dither) {
+        Ok(a) => a,
+        // An animated GIF (or any picture): its frames are the cels.
+        Err(_) => match read_picture(path, dp.dither) {
+            Ok(o) => {
+                let mut frames = vec![o.ilbm.bitmap.clone()];
+                frames.extend(o.more);
+                anim::Anim { jiffies: vec![1; frames.len()], first: o.ilbm, frames }
+            }
+            Err(_) => {
+                dp.message(" Not an AnimBrush:", &file_name(path));
+                return;
+            }
+        },
     };
     let xpc = if a.first.masking == iff::MSK_HAS_TRANSPARENT_COLOR {
         a.first.transparent as u8
@@ -359,8 +488,8 @@ fn save_anim_brush(dp: &mut Dp, path: &Path) {
 /// Picture ▸ Spare Page ▸ Open into Spare: a picture of any size on the
 /// spare page (for Camera Move), its colors matched to the palette.
 pub fn load_spare(dp: &mut Dp, path: &Path) {
-    match read_picture(path, &dp.colors, dp.n_colors) {
-        Ok(ilbm) => {
+    match read_picture(path, dp.dither) {
+        Ok(Opened { ilbm, .. }) => {
             let mut bm = ilbm.bitmap;
             let pal = &dp.colors[..dp.n_colors];
             // Its own colors, each to the nearest of ours.
@@ -381,28 +510,29 @@ pub fn load_spare(dp: &mut Dp, path: &Path) {
 
 /// Opens a picture: from the command line or the Load dialog.
 pub fn load_picture(dp: &mut Dp, path: &Path) {
-    match read_picture(path, &dp.colors, dp.n_colors) {
-        Ok(ilbm) => {
+    match read_picture(path, dp.dither) {
+        Ok(Opened { ilbm, more, delay_ms }) => {
             dp.set_picture(&ilbm.bitmap, &ilbm.colors, &ilbm.ranges, ilbm.depth as u32);
-            dp.pic_path = Some(path.to_path_buf());
-            // Into a frame of an animation, it is a change to the animation.
-            if dp.n_frames() == 1 {
-                dp.mark_saved();
+            if more.is_empty() {
+                dp.pic_path = Some(path.to_path_buf());
+                // Into a frame of an animation, it is a change to the animation.
+                if dp.n_frames() == 1 {
+                    dp.mark_saved();
+                }
+                return;
             }
+            // An animated GIF: its frames replace the animation's.
+            let mut frames = vec![ilbm.bitmap];
+            frames.extend(more);
+            dp.set_frames(frames);
+            if let Some(fps) = 1000u32.checked_div(delay_ms) {
+                dp.anim.fps = fps.clamp(1, 60);
+            }
+            dp.anim.path = Some(path.to_path_buf());
+            dp.pic_path = None;
+            dp.mark_saved();
         }
         Err(_) => dp.message(" Couldn't Open file:", &file_name(path)),
-    }
-}
-
-fn export_png(dp: &mut Dp, path: &Path) {
-    let cols = dp.colors;
-    let mut img = image::RgbImage::new(dp.canvas.w as u32, dp.canvas.h as u32);
-    for (x, y, px) in img.enumerate_pixels_mut() {
-        let c = cols[dp.canvas.get(x as i32, y as i32) as usize];
-        *px = image::Rgb([(c >> 16) as u8, (c >> 8) as u8, c as u8]);
-    }
-    if img.save(path).is_err() {
-        dp.message(" Couldn't Save to file:", &file_name(path));
     }
 }
 
@@ -415,17 +545,29 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
             }
         }
         Request::SavePicture => match dp.pic_path.clone() {
-            Some(p) => save_picture(dp, &p),
+            Some(p) => save_doc(dp, p, false, None),
             None => return handle(dp, Request::SavePictureAs),
         },
         Request::SavePictureAs => {
-            if let Some(p) = save_dialog(
-                "Save Picture",
-                dp.pic_path.as_ref(),
-                "picture.iff",
-                &ILBM_EXT,
-            ) {
-                save_picture(dp, &p);
+            if let Some(p) =
+                save_dialog_with("Save Picture", dp.pic_path.as_ref(), "picture.iff", &SAVE_FORMATS, None)
+            {
+                save_doc(dp, p, false, None);
+            }
+        }
+        Request::SavePending => {
+            if let Some(ps) = dp.pending_save.take() {
+                dp.warned.insert(ps.path.clone());
+                write_doc(dp, &ps.path, ps.anim, ps.then);
+            }
+        }
+        Request::SavePendingAsIff => {
+            if let Some(ps) = dp.pending_save.take() {
+                let def = ps.path.with_extension(if ps.anim { "anim" } else { "iff" });
+                let ext: &[&str] = if ps.anim { &ANIM_EXT } else { &ILBM_EXT };
+                if let Some(p) = save_dialog_in("Save as IFF", Some(&def), "picture.iff", ext, None) {
+                    save_doc(dp, p, ps.anim, ps.then);
+                }
             }
         }
         Request::LoadBrush => {
@@ -440,17 +582,11 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
                     "Save Brush",
                     dp.brush_path.as_ref(),
                     "brush.brush",
-                    &ILBM_EXT,
+                    &["brush", "iff", "png", "gif"],
                     Some("brushes"),
                 )
             {
                 save_brush(dp, &p);
-            }
-        }
-        Request::ExportPng => {
-            let def = dp.pic_path.as_ref().map(|p| p.with_extension("png"));
-            if let Some(p) = save_dialog("Export PNG", def.as_ref(), "picture.png", &["png"]) {
-                export_png(dp, &p);
             }
         }
         Request::LoadPalette => {
@@ -486,13 +622,14 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
             }
         }
         Request::SaveAnim => {
-            if let Some(p) = save_dialog(
+            if let Some(p) = save_dialog_with(
                 "Save Animation",
                 dp.anim.path.as_ref(),
                 "animation.anim",
-                &ANIM_EXT,
+                &[("IFF ANIM", &["anim", "iff"]), ("GIF", &["gif"])],
+                None,
             ) {
-                save_anim(dp, &p);
+                save_doc(dp, p, true, None);
             }
         }
         Request::LoadAnimBrush => {
@@ -517,21 +654,20 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
             let path = if anim { dp.anim.path.clone() } else { dp.pic_path.clone() };
             let path = path.or_else(|| {
                 if anim {
-                    save_dialog("Save Animation", None, "animation.anim", &ANIM_EXT)
+                    save_dialog_with(
+                        "Save Animation",
+                        None,
+                        "animation.anim",
+                        &[("IFF ANIM", &["anim", "iff"]), ("GIF", &["gif"])],
+                        None,
+                    )
                 } else {
-                    save_dialog("Save Picture", None, "picture.iff", &ILBM_EXT)
+                    save_dialog_with("Save Picture", None, "picture.iff", &SAVE_FORMATS, None)
                 }
             });
+            // It goes on once saved.
             if let Some(p) = path {
-                if anim {
-                    save_anim(dp, &p);
-                } else {
-                    save_picture(dp, &p);
-                }
-                // Go on only if it was saved.
-                if !dp.modified() {
-                    dp.proceed(after);
-                }
+                save_doc(dp, p, anim, Some(after));
             }
         }
         Request::LoadMove => {

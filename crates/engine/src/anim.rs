@@ -121,8 +121,28 @@ fn apply_op5(planes: &mut [Vec<u8>], rb: usize, h: usize, dlta: &[u8], xor: bool
     }
 }
 
-/// Reads an ANIM file's bytes.
+/// Reads an ANIM file's bytes, as palette pictures (`iff::read_ilbm`):
+/// HAM animations are converted to one best palette of 256 colors.
 pub fn read_anim(data: &[u8]) -> Result<Anim, IffError> {
+    read_anim_with(data, true)
+}
+
+/// `read_anim`, choosing whether HAM frames are dithered.
+pub fn read_anim_with(data: &[u8], dither: bool) -> Result<Anim, IffError> {
+    let mut a = read_anim_raw(data)?;
+    if iff::is_ham(&a.first) {
+        let keyed: Vec<Vec<u32>> = a.frames.iter().map(|f| iff::ham_keyed(&a.first, f)).collect();
+        let (first, frames) = iff::indexed(a.first, &keyed, dither);
+        a.first = first;
+        a.frames = frames;
+    } else if iff::is_ehb(&a.first) {
+        a.first = iff::finish(a.first, dither);
+    }
+    Ok(a)
+}
+
+/// Reads an ANIM file's bytes: plane values, HAM not applied.
+pub fn read_anim_raw(data: &[u8]) -> Result<Anim, IffError> {
     if data.len() < 12 || &data[0..4] != b"FORM" || &data[8..12] != b"ANIM" {
         return Err(IffError::NotIlbm);
     }
@@ -140,7 +160,7 @@ pub fn read_anim(data: &[u8]) -> Result<Anim, IffError> {
     whole.extend_from_slice(b"FORM");
     whole.extend_from_slice(&(first_form.len() as u32).to_be_bytes());
     whole.extend_from_slice(first_form);
-    let first = iff::read_ilbm(&whole)?;
+    let first = iff::read_ilbm_raw(&whole)?;
     let (w, h) = (first.bitmap.w, first.bitmap.h);
     let depth = first.depth.max(1);
     let rb = row_bytes(w);
@@ -181,7 +201,7 @@ pub fn read_anim(data: &[u8]) -> Result<Anim, IffError> {
             }
             0 if body.is_some() => {
                 // A whole picture, read with the first frame's header.
-                if let Ok(i) = iff::read_ilbm(&with_bmhd(form, first_form)) {
+                if let Ok(i) = iff::read_ilbm_raw(&with_bmhd(form, first_form)) {
                     bufs[target] = to_planes(&i.bitmap, depth);
                 }
             }

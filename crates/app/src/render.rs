@@ -373,14 +373,7 @@ fn status_bar(s: &mut Screen, dp: &Dp) {
     if !fx.is_empty() {
         s.text(&fx.join(" · "), x, base, ACCENT);
     }
-    let name = dp
-        .pic_path
-        .as_ref()
-        .and_then(|p| p.file_name())
-        .map_or_else(
-            || "Untitled".to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        );
+    let name = dp.doc_name();
     let nw = crate::text::width(&name);
     s.text(&name, w - nw - 10, base, DISABLED);
 }

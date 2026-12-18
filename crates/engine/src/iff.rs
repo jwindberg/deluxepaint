@@ -110,8 +110,167 @@ pub fn pack_row(src: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Reads an ILBM file's bytes.
+/// CAMG display-mode bits: hold-and-modify and extra half-brite.
+pub const CAMG_HAM: u32 = 0x800;
+pub const CAMG_EHB: u32 = 0x80;
+
+/// Reads an ILBM file's bytes, as a palette picture: extra half-brite
+/// pictures get their 32 darker colors, and HAM and 24-bit pictures are
+/// converted to the best 256 colors (dithered).
 pub fn read_ilbm(data: &[u8]) -> Result<Ilbm, IffError> {
+    read_ilbm_with(data, true)
+}
+
+/// `read_ilbm`, choosing whether full-color pictures are dithered.
+pub fn read_ilbm_with(data: &[u8], dither: bool) -> Result<Ilbm, IffError> {
+    let (ilbm, deep) = decode(data)?;
+    Ok(match deep {
+        Some(px) => {
+            let rgb: Vec<Rgb> = px.iter().map(|&v| v & 0xffffff).collect();
+            let transparent = (ilbm.masking == MSK_HAS_TRANSPARENT_COLOR)
+                .then_some(ilbm.transparent as u32);
+            let keyed: Vec<u32> = px
+                .iter()
+                .zip(&rgb)
+                .map(|(&v, &c)| if Some(v) == transparent { c } else { c | OPAQUE })
+                .collect();
+            indexed(ilbm, &[keyed], dither).0
+        }
+        None => finish(ilbm, dither),
+    })
+}
+
+/// An ILBM as stored: plane values, HAM and half-brite not applied (no
+/// more than 8 bitplanes).
+pub fn read_ilbm_raw(data: &[u8]) -> Result<Ilbm, IffError> {
+    match decode(data)? {
+        (_, Some(_)) => Err(IffError::Unsupported("more than 8 bitplanes")),
+        (i, None) => Ok(i),
+    }
+}
+
+/// HAM's control bits are in the top two planes.
+pub fn is_ham(i: &Ilbm) -> bool {
+    i.camg.is_some_and(|c| c & CAMG_HAM != 0) && (i.depth == 6 || i.depth == 8)
+}
+
+/// Extra half-brite: 6 planes, the top one halving colors 0–31. Old files
+/// without a CAMG are known by their 32-color map.
+pub fn is_ehb(i: &Ilbm) -> bool {
+    !is_ham(i)
+        && i.depth == 6
+        && match i.camg {
+            Some(c) => c & CAMG_EHB != 0,
+            None => i.colors.len() == 32,
+        }
+}
+
+/// The 64 colors of a half-brite palette: 32 and their halves.
+pub fn ehb_colors(cmap: &[Rgb]) -> Vec<Rgb> {
+    let mut c: Vec<Rgb> = (0..32).map(|i| cmap.get(i).copied().unwrap_or(0)).collect();
+    for i in 0..32 {
+        c.push((c[i] >> 1) & 0x7f7f7f);
+    }
+    c
+}
+
+/// A HAM picture's colors: each pixel holds a palette color or changes
+/// one gun of the pixel to its left (`depth` 6: 16 colors and 4-bit guns;
+/// 8: 64 colors and 6-bit guns). Rows start from color 0.
+pub fn ham_rgb(bm: &Bitmap, depth: u8, cmap: &[Rgb]) -> Vec<Rgb> {
+    let bits = depth as u32 - 2;
+    let mask = (1u32 << bits) - 1;
+    let col = |i: u32| cmap.get(i as usize).copied().unwrap_or(0);
+    // A gun value of `bits` bits to 8 bits.
+    let gun = |v: u32| if bits == 4 { v * 17 } else { (v << 2) | (v >> 4) };
+    let mut out = Vec::with_capacity(bm.pixels.len());
+    for y in 0..bm.h {
+        let mut c = col(0);
+        for x in 0..bm.w {
+            let v = bm.pixels[(y * bm.w + x) as usize] as u32;
+            let d = v & mask;
+            c = match v >> bits {
+                0 => col(d),
+                1 => (c & 0xffff00) | gun(d),
+                2 => (c & 0x00ffff) | gun(d) << 16,
+                _ => (c & 0xff00ff) | gun(d) << 8,
+            };
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Alpha in a pixel of `indexed`'s input: opaque.
+pub const OPAQUE: u32 = crate::quantize::OPAQUE_BIT;
+
+/// Full-color frames (`OPAQUE` set on the pixels that aren't
+/// transparent) into the ILBM's size as one palette: the picture's own
+/// colors when there are 256 or fewer, else the best 256. The first frame
+/// goes into the ILBM; all are returned. Transparent pixels get a color of
+/// their own, made the transparent color.
+pub fn indexed(mut ilbm: Ilbm, frames: &[Vec<u32>], dither: bool) -> (Ilbm, Vec<Bitmap>) {
+    let (w, h) = (ilbm.bitmap.w, ilbm.bitmap.h);
+    let (pal, out, xpc) = crate::quantize::frames_indexed(frames, w as usize, h as usize, None, dither);
+    let bms: Vec<Bitmap> = out
+        .into_iter()
+        .map(|pixels| Bitmap { w, h, pixels })
+        .collect();
+    ilbm.bitmap = bms[0].clone();
+    ilbm.depth = crate::quantize::depth_for(pal.len()) as u8;
+    ilbm.colors = pal;
+    ilbm.ranges.clear();
+    ilbm.camg = ilbm.camg.map(|c| c & !(CAMG_HAM | CAMG_EHB));
+    match xpc {
+        Some(t) => {
+            ilbm.masking = MSK_HAS_TRANSPARENT_COLOR;
+            ilbm.transparent = t as u16;
+        }
+        None if ilbm.masking == MSK_HAS_TRANSPARENT_COLOR => ilbm.transparent = 0,
+        None => {}
+    }
+    (ilbm, bms)
+}
+
+/// A raw ILBM as a palette picture: half-brite colors added, HAM
+/// converted.
+pub fn finish(mut ilbm: Ilbm, dither: bool) -> Ilbm {
+    if is_ehb(&ilbm) {
+        ilbm.colors = ehb_colors(&ilbm.colors);
+        ilbm.camg = ilbm.camg.map(|c| c & !CAMG_EHB);
+        return ilbm;
+    }
+    if !is_ham(&ilbm) {
+        return ilbm;
+    }
+    let px = ham_keyed(&ilbm, &ilbm.bitmap);
+    indexed(ilbm, &[px], dither).0
+}
+
+/// A HAM frame's colors, the transparent color's pixels left transparent.
+pub fn ham_keyed(ilbm: &Ilbm, bm: &Bitmap) -> Vec<u32> {
+    let rgb = ham_rgb(bm, ilbm.depth, &ilbm.colors);
+    let brush = ilbm.masking == MSK_HAS_TRANSPARENT_COLOR;
+    let t = ilbm.transparent as u32;
+    // DeluxePaint gives a HAM brush's transparent color as a 12-bit color
+    // (0xAAA) where it won't fit as a pixel value.
+    let (key, key_rgb) = if !brush {
+        (None, None)
+    } else if t < 1 << ilbm.depth {
+        (Some(t as u8), None)
+    } else {
+        let g = |s: u32| ((t >> s) & 15) * 17;
+        (None, Some(g(8) << 16 | g(4) << 8 | g(0)))
+    };
+    rgb.iter()
+        .zip(&bm.pixels)
+        .map(|(&c, &v)| if Some(v) == key || Some(c) == key_rgb { c } else { c | OPAQUE })
+        .collect()
+}
+
+/// An ILBM's chunks: plane values in the bitmap, or past 8 planes
+/// (24-bit pictures) in the vector as RGB.
+fn decode(data: &[u8]) -> Result<(Ilbm, Option<Vec<u32>>), IffError> {
     if data.len() < 12 || &data[0..4] != b"FORM" || &data[8..12] != b"ILBM" {
         return Err(IffError::NotIlbm);
     }
@@ -170,13 +329,14 @@ pub fn read_ilbm(data: &[u8]) -> Result<Ilbm, IffError> {
     let masking = h[9];
     let compression = h[10];
     let transparent = be16(&h[12..14]);
-    if depth > 8 {
-        return Err(IffError::Unsupported("more than 8 bitplanes"));
+    if depth > 8 && depth != 24 && depth != 32 {
+        return Err(IffError::Unsupported("bitplane count"));
     }
     if compression > 1 {
         return Err(IffError::Unsupported("compression method"));
     }
     let mut bitmap = Bitmap::new(w, ht, 0);
+    let mut deep = (depth > 8).then(|| vec![0u32; (w * ht).max(0) as usize]);
     if let Some(body) = body {
         let rb = row_bytes(w);
         let planes = depth as usize + usize::from(masking == MSK_HAS_MASK);
@@ -198,6 +358,20 @@ pub fn read_ilbm(data: &[u8]) -> Result<Ilbm, IffError> {
                 if plane >= depth as usize {
                     continue; // the mask plane
                 }
+                if let Some(deep) = deep.as_mut() {
+                    // 24-bit: red in planes 0–7, green 8–15, blue 16–23
+                    // (a 32-bit picture's alpha planes are left out).
+                    if plane >= 24 {
+                        continue;
+                    }
+                    let bit = 1u32 << (16 - (plane / 8) * 8 + plane % 8);
+                    for x in 0..w {
+                        if row[(x / 8) as usize] & (0x80 >> (x % 8)) != 0 {
+                            deep[(y * w + x) as usize] |= bit;
+                        }
+                    }
+                    continue;
+                }
                 let bit = 1u8 << plane;
                 for x in 0..w {
                     if row[(x / 8) as usize] & (0x80 >> (x % 8)) != 0 {
@@ -208,7 +382,7 @@ pub fn read_ilbm(data: &[u8]) -> Result<Ilbm, IffError> {
             }
         }
     }
-    Ok(Ilbm {
+    let ilbm = Ilbm {
         bitmap,
         depth,
         colors: cmap,
@@ -220,7 +394,8 @@ pub fn read_ilbm(data: &[u8]) -> Result<Ilbm, IffError> {
         page_w: be16(&h[16..18]) as i16,
         page_h: be16(&h[18..20]) as i16,
         camg,
-    })
+    };
+    Ok((ilbm, deep))
 }
 
 fn chunk(out: &mut Vec<u8>, id: &[u8; 4], data: &[u8]) {

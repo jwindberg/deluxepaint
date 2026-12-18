@@ -21,6 +21,8 @@ pub enum After {
     Depth(u32),
     /// Camera Move ▸ New: its frames replace the animation.
     CameraNew,
+    /// A save to a format that loses something (`files::PendingSave`).
+    LossySave,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,7 +141,8 @@ impl Dp {
         self.doc_hash() != self.saved_hash
     }
 
-    fn doc_name(&self) -> String {
+    /// The open file's name: the animation's when there are frames.
+    pub fn doc_name(&self) -> String {
         let p = if self.n_frames() > 1 { self.anim.path.as_ref() } else { self.pic_path.as_ref() };
         p.and_then(|p| p.file_name())
             .map_or_else(|| "Untitled".into(), |n| n.to_string_lossy().into_owned())
@@ -172,6 +175,7 @@ impl Dp {
                     down: None,
                 }
             }
+            After::LossySave => return,
             After::CameraNew => {
                 if !self.modified() {
                     return self.proceed(after);
@@ -246,13 +250,17 @@ impl Dp {
             After::Clear => self.clear_to_bg(),
             After::Depth(d) => self.set_depth(d),
             After::CameraNew => self.camera_make(crate::camera::Make::New),
+            After::LossySave => {}
         }
     }
 
     /// A button of the dialog was chosen.
     pub fn confirmed(&mut self, after: After, c: Choice) {
         match c {
+            Choice::Cancel if after == After::LossySave => self.pending_save = None,
             Choice::Cancel => {}
+            Choice::Go if after == After::LossySave => self.requests.push(Request::SavePending),
+            Choice::Save if after == After::LossySave => self.requests.push(Request::SavePendingAsIff),
             Choice::Go => self.proceed(after),
             Choice::Save => self.requests.push(Request::SaveThen(after)),
         }

@@ -143,7 +143,6 @@ pub enum Request {
     SavePictureAs,
     LoadBrush,
     SaveBrush,
-    ExportPng,
     LoadAnim,
     SaveAnim,
     LoadPalette,
@@ -158,6 +157,10 @@ pub enum Request {
     SaveCamera,
     /// Picture ▸ Spare Page ▸ Open into Spare.
     LoadSpare,
+    /// Save after the lossy-format warning (`files::PendingSave`).
+    SavePending,
+    /// Or save it as IFF instead.
+    SavePendingAsIff,
     Quit,
 }
 
@@ -180,6 +183,12 @@ pub struct Dp {
     pub load_br_colors: [Rgb; MAX_COLORS],
     /// The last palette file opened or saved.
     pub pal_path: Option<PathBuf>,
+    /// Full-color pictures are dithered as they open (File menu).
+    pub dither: bool,
+    /// Files the user was told a save loses something in (`files.rs`).
+    pub warned: std::collections::HashSet<PathBuf>,
+    /// A save waiting on that warning.
+    pub pending_save: Option<crate::files::PendingSave>,
     /// `doc_hash` at the last save, open or New (`confirm.rs`).
     pub saved_hash: u64,
     pub ranges: [Range; MAX_CYCLES],
@@ -417,6 +426,9 @@ impl Dp {
             prev_colors: colors,
             load_br_colors: colors,
             pal_path: None,
+            dither: true,
+            warned: Default::default(),
+            pending_save: None,
             saved_hash: 0,
             ranges: cycle::default_ranges(n),
             cur_range: 0,
@@ -943,6 +955,7 @@ impl Dp {
         let persp_on = self.persp_on;
         let (mag_on, pixel_grid) = (self.mag_on, self.pixel_grid);
         let anim_panel = self.anim.panel;
+        let dither = self.dither;
         let lt = (
             self.anim.lt.on,
             self.anim.lt.dim,
@@ -965,6 +978,7 @@ impl Dp {
             Some(Cmd::ToggleStatus) => item.checked = flags.4,
             Some(Cmd::Cycle) => item.checked = flags.5,
             Some(Cmd::PaintCursor) => item.checked = flags.6,
+            Some(Cmd::Dither) => item.checked = dither,
             Some(Cmd::Magnifier) => item.checked = mag_on,
             Some(Cmd::PixelGrid) => item.checked = pixel_grid,
             Some(Cmd::AnimPanel) => item.checked = anim_panel,
@@ -3342,7 +3356,6 @@ impl Dp {
                     'o' => self.command(Cmd::Load),
                     's' if self.shift => self.command(Cmd::SaveAs),
                     's' => self.command(Cmd::Save),
-                    'e' => self.command(Cmd::ExportPng),
                     't' => self.command(Cmd::TranslucencySettings),
                     'q' => self.command(Cmd::Quit),
                     c @ '1'..='4' => self.command(Cmd::LightTableLayer(c as u8 - b'1')),
@@ -3604,7 +3617,7 @@ impl Dp {
             Cmd::PicToSpare => self.copy_to_spare(),
             Cmd::MergeFront => self.merge_spare(true),
             Cmd::MergeBack => self.merge_spare(false),
-            Cmd::ExportPng => self.requests.push(Request::ExportPng),
+            Cmd::Dither => self.dither = !self.dither,
             Cmd::Quit => self.guarded(After::Quit),
             Cmd::BrushLoad => self.requests.push(Request::LoadBrush),
             Cmd::BrushSave => {

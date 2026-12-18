@@ -15,6 +15,7 @@ pub mod paint;
 pub mod palette;
 pub mod movement;
 pub mod perspective;
+pub mod quantize;
 pub mod resize;
 pub mod symmetry;
 

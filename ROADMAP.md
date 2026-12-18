@@ -11,9 +11,10 @@ the interface of a modern desktop paint program.
 | 1 | Painting core | Done |
 | 2 | Effect menu | Done |
 | 3 | Animation | Done |
-| 4 | File formats and display modes | Next |
+| 4 | File formats | Done |
 | 5 | Colour mixer | Planned |
 | 6 | Macros | Planned |
+| 7 | RGB (true-colour) pictures | Planned, low priority |
 
 ### 1. Painting core: done
 
@@ -60,21 +61,28 @@ Done alongside it:
 - "Are you sure?" dialogs: unsaved changes (Quit, closing the window,
   New, Open), Clear, fewer colours.
 
-### 4. File formats and display modes: next
+### 4. File formats: done
 
-- Display modes: EHB (extra half-brite), HAM, and 24-bit pictures. The
-  CD's angelfish and betta AnimBrushes and its HAM pictures need these.
-- Import PNG, GIF and JPEG (and likely BMP), matched to the palette.
-  Load currently reads only IFF and PNG.
-- Save to PNG, GIF and JPEG through **Save As**, choosing the type in the
-  dialog or by the extension. File ▸ Export PNG (Ctrl+E) goes away.
-- After a Save As to PNG, GIF or JPEG, Save keeps saving to that file.
-  The first time a save would lose something (the colour-cycling ranges,
-  the exact palette for JPEG, the other frames of an animation), warn
-  once, saying what would be lost and offering IFF instead.
-- Animated GIF from the frames.
-- Undecided extras: WebP (and animated WebP), APNG, IFF PBM (PC
-  DeluxePaint II), PCX.
+- Open PNG, GIF, JPEG and BMP in their own colours. 256 colours or fewer
+  open exactly (a PNG's or GIF's palette keeps its order); full-colour
+  pictures get the best 256 (median cut), dithered unless File ▸ Dither
+  Full-Color Pictures is off. Animated GIFs open as animations, and as
+  AnimBrushes.
+- Amiga files: extra half-brite opens with its 64 colours; HAM and 24-bit
+  IFF pictures, brushes and animations open converted to 256 colours (the
+  CD's fish AnimBrushes and HAM pictures). Only reading: the Amiga's
+  display modes are not emulated, and phase 7 would open these in full
+  colour.
+- Save As offers IFF, PNG, GIF, JPEG and BMP; the extension chooses.
+  File ▸ Export PNG (Ctrl+E) is gone.
+- After a Save As to another format, Save keeps saving to that file. The
+  first save to a file in a format that loses something (colour-cycling
+  ranges the user set, or JPEG's exact colours) says what and offers
+  Save as IFF instead.
+- Anim ▸ Save writes animated GIFs; brushes save as PNG or GIF with their
+  transparent colour.
+- Not done, undecided: WebP (and animated WebP), APNG, IFF PBM (PC
+  DeluxePaint II), PCX, TIFF.
 
 ### 5. Colour mixer: planned
 
@@ -84,6 +92,26 @@ DeluxePaint V's colour mixer.
 
 DeluxePaint V's macros were ARexx scripts; this needs its own
 equivalent.
+
+### 7. RGB (true-colour) pictures: planned, low priority
+
+Deprioritized by the user (2026-12-17): after the colour mixer and macros,
+if at all.
+
+
+Each picture is either indexed (up to 256 palette colours, as now) or
+RGB (any of 16.7 million colours), chosen per picture, as in GIMP's and
+Aseprite's colour modes, with conversion both ways.
+
+- Indexed pictures keep everything classic: colour cycling, ranges,
+  Shade and Blend along the palette, stencils by colour, exact pixel art.
+- RGB pictures open photos and full-colour files without loss and allow
+  smooth blending, soft and anti-aliased edges. The palette becomes a set
+  of swatches; features built on palette numbers (cycling, ranges,
+  stencils by colour) get RGB meanings or are unavailable.
+- Every painting operation (fills, smear, blend, anti-alias, brushes,
+  translucency, undo, the file formats) gets an RGB version. This is
+  DeluxePaint V's 24-bit backing store, done the modern way.
 
 ## Not scheduled
 

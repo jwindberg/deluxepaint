@@ -9,6 +9,7 @@
 mod dp;
 mod draw;
 mod files;
+mod formats;
 mod library;
 mod anim;
 mod camera;
@@ -160,14 +161,7 @@ impl App {
     /// the title bar.
     fn update_window(&mut self) {
         let want = render::pointer(&self.dp);
-        let title = match &self.dp.pic_path {
-            Some(p) => format!(
-                "{} — DeluxePaint",
-                p.file_name()
-                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-            ),
-            None => "Untitled — DeluxePaint".to_string(),
-        };
+        let title = format!("{} — DeluxePaint", self.dp.doc_name());
         let Some(g) = &mut self.graphics else { return };
         if title != self.title {
             g.window.set_title(&title);

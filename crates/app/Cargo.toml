@@ -12,7 +12,9 @@ path = "src/main.rs"
 [dependencies]
 dpaint-engine = { path = "../engine" }
 font8x8 = "0.3"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg", "bmp"] }
+png = "0.18"
+gif = "0.14"
 rfd = "0.17"
 softbuffer = "0.4"
 winit = "0.30"

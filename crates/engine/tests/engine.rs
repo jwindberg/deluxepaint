@@ -922,3 +922,133 @@ mod moves {
         assert_eq!(&data[..], &ex[..]);
     }
 }
+
+mod formats {
+    use dpaint_engine::Bitmap;
+    use dpaint_engine::iff::{self, Ilbm};
+    use dpaint_engine::quantize;
+
+    fn ilbm(bm: Bitmap, depth: u8, colors: Vec<u32>, camg: Option<u32>) -> Ilbm {
+        Ilbm {
+            bitmap: bm,
+            depth,
+            colors,
+            ranges: Vec::new(),
+            masking: 0,
+            transparent: 0,
+            x_aspect: 1,
+            y_aspect: 1,
+            page_w: 4,
+            page_h: 1,
+            camg,
+        }
+    }
+
+    #[test]
+    fn ham6_holds_and_modifies() {
+        let mut cmap = vec![0u32; 16];
+        cmap[0] = 0x102030;
+        cmap[3] = 0x808080;
+        // Color 3, then blue := 15, red := 0, green := 8.
+        let bm = Bitmap { w: 4, h: 1, pixels: vec![0x03, 0x1f, 0x20, 0x38] };
+        let rgb = iff::ham_rgb(&bm, 6, &cmap);
+        assert_eq!(rgb, vec![0x808080, 0x8080ff, 0x0080ff, 0x0088ff]);
+    }
+
+    #[test]
+    fn ham_converts_to_a_palette_picture() {
+        let cmap: Vec<u32> = (0..16).map(|i| i * 0x111111).collect();
+        let bm = Bitmap { w: 4, h: 1, pixels: vec![0x03, 0x1f, 0x20, 0x38] };
+        let data = iff::write_ilbm(&ilbm(bm, 6, cmap, Some(iff::CAMG_HAM)));
+        let i = iff::read_ilbm(&data).unwrap();
+        let got: Vec<u32> = i.bitmap.pixels.iter().map(|&p| i.colors[p as usize]).collect();
+        assert_eq!(got, vec![0x333333, 0x3333ff, 0x0033ff, 0x0088ff]);
+        assert_eq!(i.camg.unwrap() & iff::CAMG_HAM, 0);
+    }
+
+    #[test]
+    fn half_brite_adds_the_dark_colors() {
+        let cmap: Vec<u32> = (0..32).map(|i| 0xfefefe - i).collect();
+        let bm = Bitmap { w: 4, h: 1, pixels: vec![0, 32, 33, 63] };
+        let data = iff::write_ilbm(&ilbm(bm, 6, cmap.clone(), Some(iff::CAMG_EHB)));
+        let i = iff::read_ilbm(&data).unwrap();
+        assert_eq!(i.colors.len(), 64);
+        assert_eq!(i.bitmap.pixels, vec![0, 32, 33, 63]);
+        assert_eq!(i.colors[32], 0x7f7f7f);
+        assert_eq!(i.colors[63], (cmap[31] >> 1) & 0x7f7f7f);
+    }
+
+    #[test]
+    fn deep_ilbm_reads_24_bit_color() {
+        // 2×1, 24 planes, uncompressed: red in planes 0–7.
+        let px = [0x123456u32, 0xff0080];
+        let mut body = Vec::new();
+        for plane in 0..24 {
+            let shift = 16 - (plane / 8) * 8 + plane % 8;
+            let mut b = 0u8;
+            for (x, &c) in px.iter().enumerate() {
+                if c >> shift & 1 != 0 {
+                    b |= 0x80 >> x;
+                }
+            }
+            body.extend_from_slice(&[b, 0]);
+        }
+        let mut bmhd = Vec::new();
+        bmhd.extend_from_slice(&2u16.to_be_bytes());
+        bmhd.extend_from_slice(&1u16.to_be_bytes());
+        bmhd.extend_from_slice(&[0, 0, 0, 0, 24, 0, 0, 0, 0, 0, 1, 1, 0, 2, 0, 1]);
+        let mut form = b"ILBM".to_vec();
+        for (id, c) in [(b"BMHD", &bmhd), (b"BODY", &body)] {
+            form.extend_from_slice(id);
+            form.extend_from_slice(&(c.len() as u32).to_be_bytes());
+            form.extend_from_slice(c);
+        }
+        let mut data = b"FORM".to_vec();
+        data.extend_from_slice(&(form.len() as u32).to_be_bytes());
+        data.extend_from_slice(&form);
+        let i = iff::read_ilbm(&data).unwrap();
+        let got: Vec<u32> = i.bitmap.pixels.iter().map(|&p| i.colors[p as usize]).collect();
+        assert_eq!(got, px.to_vec());
+        assert_eq!(i.depth, 1);
+    }
+
+    #[test]
+    fn few_colors_are_kept_exactly() {
+        let o = quantize::OPAQUE_BIT;
+        let f = vec![0x112233 | o, 0x445566 | o, 0x112233 | o, 0];
+        let (pal, out, clear) = quantize::frames_indexed(&[f], 4, 1, None, true);
+        assert_eq!(pal, vec![0x112233, 0x445566, 0]);
+        assert_eq!(out[0], vec![0, 1, 0, 2]);
+        assert_eq!(clear, Some(2));
+    }
+
+    #[test]
+    fn a_files_palette_keeps_its_order() {
+        let o = quantize::OPAQUE_BIT;
+        let src = [0xff0000, 0x00ff00, 0x0000ff, 0x00ff00];
+        let f = vec![0x0000ff | o, 0x00ff00 | o, 0];
+        let (pal, out, clear) = quantize::frames_indexed(&[f], 3, 1, Some((&src, Some(3))), false);
+        assert_eq!(pal, src.to_vec());
+        assert_eq!(out[0], vec![2, 1, 3]);
+        assert_eq!(clear, Some(3));
+    }
+
+    #[test]
+    fn many_colors_get_a_best_palette() {
+        let o = quantize::OPAQUE_BIT;
+        let f: Vec<u32> = (0..256u32 * 64).map(|i| (i.wrapping_mul(2654435761u32) & 0xffffff) | o).collect();
+        let (pal, out, clear) = quantize::frames_indexed(&[f.clone()], 256, 64, None, true);
+        assert!(pal.len() <= 256 && pal.len() > 200);
+        assert_eq!(clear, None);
+        assert!(out[0].iter().all(|&p| (p as usize) < pal.len()));
+        // Not dithered, each pixel takes a near color.
+        let (pal, out, _) = quantize::frames_indexed(&[f.clone()], 256, 64, None, false);
+        let err: f64 = f
+            .iter()
+            .zip(&out[0])
+            .map(|(&c, &p)| dpaint_engine::palette::color_distance(c & 0xffffff, pal[p as usize]) as f64)
+            .sum::<f64>()
+            / f.len() as f64;
+        assert!(err < 2000.0, "mean squared error {err}");
+    }
+}

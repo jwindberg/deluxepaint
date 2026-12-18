@@ -145,6 +145,17 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             }
             Some("loadpic") => crate::files::load_picture(&mut dp, std::path::Path::new(w[1])),
             Some("newpic") => dp.new_picture(n(1), n(2)),
+            // Runs the saves the lossy-format warning let through.
+            Some("run") => {
+                for r in std::mem::take(&mut dp.requests) {
+                    if r == crate::dp::Request::SavePending {
+                        crate::files::handle(&mut dp, r);
+                    }
+                }
+            }
+            Some("savepic") => crate::files::save_to(&mut dp, std::path::Path::new(w[1]), false),
+            Some("saveanim") => crate::files::save_to(&mut dp, std::path::Path::new(w[1]), true),
+            Some("dither") => dp.dither = n(1) != 0,
             Some("loadspare") => crate::files::load_spare(&mut dp, std::path::Path::new(w[1])),
             Some("cam") => {
                 let s = &mut dp.anim.cam.settings;
