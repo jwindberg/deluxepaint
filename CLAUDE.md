@@ -43,3 +43,6 @@ framebuffer.
   `target/debug/DeluxePaint --snapshot out.png "<script>" [WxH]` (see
   `crates/app/src/snapshot.rs`) and look at the PNG (`DP_SNAPSHOT_SCALE=2` renders as on a 2x display). Don't drive the real
   window with xdotool: window searches can match the user's own windows.
+- `ROADMAP.md` holds the phases, what's done and next, the unscheduled list
+  and the user's decisions. Keep it up to date as work finishes or plans
+  change.
