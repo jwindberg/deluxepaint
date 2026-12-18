@@ -97,5 +97,10 @@ lay_out "$app"
 cp packaging/linux/$id.desktop "$app/"
 cp "$work/icons/icon_256.png" "$app/deluxepaint.png"
 ln -s usr/bin/deluxepaint "$app/AppRun"
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$arch" "$tool" "$app" "$out/DeluxePaint-$version-$arch.AppImage"
+# appimagetool's own AppStream check fetches the homepage, which a private
+# repository refuses: check here without the network instead.
+if command -v appstreamcli >/dev/null; then
+    appstreamcli validate --no-net "packaging/linux/$id.appdata.xml"
+fi
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$arch" "$tool" --no-appstream "$app" "$out/DeluxePaint-$version-$arch.AppImage"
 echo "Made $out/DeluxePaint-$version-$arch.AppImage"
