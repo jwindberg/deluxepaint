@@ -677,8 +677,8 @@ impl PaintState {
             PaintMode::Smear => {
                 let temp = canvas.extract(rect, self.bg);
                 if !self.first_down {
-                    if let Some(save) = &self.smear_save {
-                        if save.w == temp.w && save.h == temp.h {
+                    if let Some(save) = &self.smear_save
+                        && save.w == temp.w && save.h == temp.h {
                             for yy in area.y..area.bottom() {
                                 for xx in area.x..area.right() {
                                     if opaque(xx, yy) {
@@ -687,7 +687,6 @@ impl PaintState {
                                 }
                             }
                         }
-                    }
                 } else {
                     self.first_down = false;
                 }
@@ -698,8 +697,8 @@ impl PaintState {
                 // under the brush now and what was under it at the last dab.
                 let temp = canvas.extract(rect, self.bg);
                 if !self.first_down {
-                    if let Some(save) = self.smear_save.take() {
-                        if save.w == temp.w && save.h == temp.h {
+                    if let Some(save) = self.smear_save.take()
+                        && save.w == temp.w && save.h == temp.h {
                             for yy in area.y..area.bottom() {
                                 for xx in area.x..area.right() {
                                     let i = ((yy - rect.y) * bw + (xx - rect.x)) as usize;
@@ -710,7 +709,6 @@ impl PaintState {
                                 }
                             }
                         }
-                    }
                 } else {
                     self.first_down = false;
                 }

@@ -271,9 +271,11 @@ pub fn ham_keyed(ilbm: &Ilbm, bm: &Bitmap) -> Vec<u32> {
 /// An ILBM's chunks: plane values in the bitmap, or past 8 planes
 /// (24-bit pictures) in the vector as RGB.
 fn decode(data: &[u8]) -> Result<(Ilbm, Option<Vec<u32>>), IffError> {
-    if data.len() < 12 || &data[0..4] != b"FORM" || &data[8..12] != b"ILBM" {
+    if data.len() < 12 || &data[0..4] != b"FORM" || !matches!(&data[8..12], b"ILBM" | b"PBM ") {
         return Err(IffError::NotIlbm);
     }
+    // PC DeluxePaint's PBM: one byte a pixel, rows padded to even.
+    let pbm = &data[8..12] == b"PBM ";
     let form_end = (8 + be32(&data[4..8]) as usize).min(data.len());
     let mut pos = 12;
     let mut bmhd: Option<&[u8]> = None;
@@ -291,7 +293,7 @@ fn decode(data: &[u8]) -> Result<(Ilbm, Option<Vec<u32>>), IffError> {
             b"BMHD" => bmhd = Some(chunk),
             b"CMAP" => {
                 cmap = chunk
-                    .chunks_exact(3)
+                    .as_chunks::<3>().0.iter()
                     .map(|c| crate::palette::rgb(c[0], c[1], c[2]))
                     .collect();
                 // Old 12-bit palettes leave the low nibbles clear: scale
@@ -337,7 +339,24 @@ fn decode(data: &[u8]) -> Result<(Ilbm, Option<Vec<u32>>), IffError> {
     }
     let mut bitmap = Bitmap::new(w, ht, 0);
     let mut deep = (depth > 8).then(|| vec![0u32; (w * ht).max(0) as usize]);
-    if let Some(body) = body {
+    if let (Some(body), true) = (body, pbm) {
+        let rb = (w as usize + 1) & !1;
+        let mut row = vec![0u8; rb];
+        let mut p = 0;
+        for y in 0..ht {
+            if compression == 1 {
+                if unpack_row(body, &mut p, &mut row).is_err() {
+                    break;
+                }
+            } else {
+                let Some(bytes) = body.get(p..p + rb) else { break };
+                row.copy_from_slice(bytes);
+                p += rb;
+            }
+            let i = (y * w) as usize;
+            bitmap.pixels[i..i + w as usize].copy_from_slice(&row[..w as usize]);
+        }
+    } else if let Some(body) = body {
         let rb = row_bytes(w);
         let planes = depth as usize + usize::from(masking == MSK_HAS_MASK);
         let mut row = vec![0u8; rb];
@@ -410,6 +429,16 @@ fn chunk(out: &mut Vec<u8>, id: &[u8; 4], data: &[u8]) {
 /// Writes an ILBM: a picture (masking `MSK_NONE`) or a brush
 /// (`MSK_HAS_TRANSPARENT_COLOR`, with the transparent color).
 pub fn write_ilbm(ilbm: &Ilbm) -> Vec<u8> {
+    write_form(ilbm, false)
+}
+
+/// Writes PC DeluxePaint's IFF PBM: an ILBM's chunks, but the BODY one
+/// byte a pixel.
+pub fn write_pbm(ilbm: &Ilbm) -> Vec<u8> {
+    write_form(ilbm, true)
+}
+
+fn write_form(ilbm: &Ilbm, pbm: bool) -> Vec<u8> {
     let bm = &ilbm.bitmap;
     let depth = ilbm.depth.max(1);
     let mut bmhd = Vec::with_capacity(20);
@@ -437,7 +466,14 @@ pub fn write_ilbm(ilbm: &Ilbm) -> Vec<u8> {
     let rb = row_bytes(bm.w);
     let mut body = Vec::new();
     let mut row = vec![0u8; rb];
+    let mut chunky = vec![0u8; (bm.w.max(0) as usize + 1) & !1];
     for y in 0..bm.h {
+        if pbm {
+            let i = (y * bm.w) as usize;
+            chunky[..bm.w as usize].copy_from_slice(&bm.pixels[i..i + bm.w as usize]);
+            pack_row(&chunky, &mut body);
+            continue;
+        }
         for plane in 0..depth {
             row.fill(0);
             let bit = 1u8 << plane;
@@ -451,7 +487,7 @@ pub fn write_ilbm(ilbm: &Ilbm) -> Vec<u8> {
     }
 
     let mut form = Vec::new();
-    form.extend_from_slice(b"ILBM");
+    form.extend_from_slice(if pbm { b"PBM " } else { b"ILBM" });
     chunk(&mut form, b"BMHD", &bmhd);
     chunk(&mut form, b"CMAP", &cmap);
     if let Some(camg) = ilbm.camg {

@@ -1037,12 +1037,12 @@ mod formats {
     fn many_colors_get_a_best_palette() {
         let o = quantize::OPAQUE_BIT;
         let f: Vec<u32> = (0..256u32 * 64).map(|i| (i.wrapping_mul(2654435761u32) & 0xffffff) | o).collect();
-        let (pal, out, clear) = quantize::frames_indexed(&[f.clone()], 256, 64, None, true);
+        let (pal, out, clear) = quantize::frames_indexed(std::slice::from_ref(&f), 256, 64, None, true);
         assert!(pal.len() <= 256 && pal.len() > 200);
         assert_eq!(clear, None);
         assert!(out[0].iter().all(|&p| (p as usize) < pal.len()));
         // Not dithered, each pixel takes a near color.
-        let (pal, out, _) = quantize::frames_indexed(&[f.clone()], 256, 64, None, false);
+        let (pal, out, _) = quantize::frames_indexed(std::slice::from_ref(&f), 256, 64, None, false);
         let err: f64 = f
             .iter()
             .zip(&out[0])
@@ -1050,5 +1050,53 @@ mod formats {
             .sum::<f64>()
             / f.len() as f64;
         assert!(err < 2000.0, "mean squared error {err}");
+    }
+}
+
+mod pc_formats {
+    use dpaint_engine::Bitmap;
+    use dpaint_engine::iff::{self, Ilbm};
+    use dpaint_engine::pcx::{self, Pcx};
+
+    fn picture() -> (Bitmap, Vec<u32>) {
+        let pixels: Vec<u8> = (0..7 * 5).map(|i| (i * 37 % 256) as u8).collect();
+        let colors = (0..256u32).map(|i| (i * 0x010203) & 0xffffff).collect();
+        (Bitmap { w: 7, h: 5, pixels }, colors)
+    }
+
+    #[test]
+    fn pbm_round_trips() {
+        let (bm, colors) = picture();
+        let i = Ilbm {
+            bitmap: bm.clone(),
+            depth: 8,
+            colors: colors.clone(),
+            ranges: Vec::new(),
+            masking: 0,
+            transparent: 0,
+            x_aspect: 1,
+            y_aspect: 1,
+            page_w: 7,
+            page_h: 5,
+            camg: None,
+        };
+        let data = iff::write_pbm(&i);
+        assert_eq!(&data[8..12], b"PBM ");
+        let back = iff::read_ilbm(&data).unwrap();
+        assert_eq!(back.bitmap, bm);
+        assert_eq!(back.colors, colors);
+    }
+
+    #[test]
+    fn pcx_round_trips() {
+        let (bm, colors) = picture();
+        let data = pcx::write_pcx(&bm, &colors);
+        match pcx::read_pcx(&data) {
+            Some(Pcx::Indexed { bitmap, colors: c }) => {
+                assert_eq!(bitmap, bm);
+                assert_eq!(c, colors);
+            }
+            _ => panic!("not read back"),
+        }
     }
 }

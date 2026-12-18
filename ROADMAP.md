@@ -13,8 +13,8 @@ the interface of a modern desktop paint program.
 | 3 | Animation | Done |
 | 4 | File formats | Done |
 | 5 | Colour mixer | Done |
-| 6 | Modern essentials and more formats | Next |
-| 7 | Fonts | Planned |
+| 6 | Modern essentials and more formats | Done |
+| 7 | Fonts | Next |
 | 8 | Pattern and texture fills | Planned |
 | 9 | Macros | Planned, low priority |
 | 10 | RGB (true-colour) pictures | Planned, low priority |
@@ -103,26 +103,41 @@ button on the colour indicator).
 - Left out: the Arrange requester (the mixer shows all 256 slots at
   once) and the Grid switch (the palette's slots are always edged).
 
-### 6. Modern essentials and more formats: next
+### 6. Modern essentials and more formats: done
 
 What a modern paint program is expected to have, and the rest of the
 file formats.
 
-- Multi-level undo and redo (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y), with a
-  limit on memory. DeluxePaint kept one step.
-- The system clipboard: copy the brush (or the picture) as an image for
-  other programs, and paste an image in as a brush, its colours matched
-  to the palette.
-- File ▸ Open Recent.
-- Preferences kept between runs in the per-user data folder: View menu
-  settings, dither, window size and place, last folders.
-- Print, through the system's print dialog where there is one.
-- More formats, opening and saving through Save As: WebP (and animated
-  WebP), APNG, TIFF, PCX, IFF PBM (PC DeluxePaint II).
-- Installers: an app bundle or installer for Linux, Mac and Windows, with
-  the program's icon and file associations.
+- Done: multi-level undo and redo (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y, `u` /
+  `U`), up to 200 steps or 256 MB, each step the changed rectangle.
+  DeluxePaint kept one step.
+- Done: the system clipboard: Edit ▸ Copy puts the brush (or the
+  picture) on it as an image; Edit ▸ Paste as Brush makes its image the
+  brush, its colours matched to the palette.
+- Done: File ▸ Open Recent (ten files).
+- Done: preferences kept between runs in the per-user settings folder:
+  View menu settings, dither, window size, recent files. (The window's
+  place isn't kept: Wayland doesn't allow it, and monitors change.)
+- Done: File ▸ Print (Ctrl+P), through each system's own dialog: the
+  desktop's print portal on Linux (it prints a PDF made here),
+  NSPrintOperation on a Mac, the common Print dialog on Windows. The
+  picture fits the page, its pixels square and sharp. Mac and Windows
+  printing compile here but are tested on those machines.
+- Done: more formats, opening and saving through Save As: WebP (animated
+  ones open; saving writes one lossless frame), APNG (opens and saves
+  animations), TIFF, PCX, IFF PBM (PC DeluxePaint II, `.lbm`).
+- Done: releases and installers, set up like RandomCard's (RELEASING.md):
+  one version in Cargo.toml, shown in Help ▸ About; a version tag builds
+  a draft pre-release with a Mac disk image (Apple silicon and Intel), a
+  .deb and an AppImage for x86_64 and arm64 Linux (built on glibc 2.17),
+  and a Windows setup program (Inno Setup) and zip. Each installer adds
+  the icon and opens IFF pictures and animations with DeluxePaint, and
+  offers it under Open With for the other formats. A Mac's Finder opens
+  files through `macos.rs`. CI runs clippy and the tests on all three.
+  The tools/ install scripts build from source, as in RandomCard and
+  Tempest. Not signed or notarized yet.
 
-### 7. Fonts: planned
+### 7. Fonts: next
 
 - Real fonts for the Text tool: the system's fonts (TrueType and
   OpenType) at any size, instead of the built-in 8×8 font.
@@ -174,8 +189,8 @@ Not on the plan unless asked for:
 
 ## Known limits
 
-- Undo takes back only the last frame's stamp of a Move; Camera Move's
-  New, Before and After can't be undone (as in DeluxePaint V).
+- Camera Move's New, Before and After can't be undone (as in DeluxePaint
+  V), nor can adding or deleting frames: the undo history starts afresh.
 - Camera Move files use this program's own format: DeluxePaint V's isn't
   known.
 - Move files keep only what DeluxePaint V's do: not Come To, Record, Fade

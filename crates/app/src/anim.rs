@@ -240,6 +240,8 @@ impl Dp {
         }
         self.canvas = std::mem::replace(&mut frames[0], Bitmap::new(0, 0, 0));
         self.undo = self.canvas.clone();
+        self.anim.cur = 0;
+        self.history_clear();
         let n = frames.len();
         self.anim.frames = frames;
         self.anim.cur = 0;
@@ -257,12 +259,13 @@ impl Dp {
         if i == self.anim.cur {
             return;
         }
+        // What changed in this frame is a step of its own.
+        self.checkpoint();
         let cur = self.anim.cur;
         let next = std::mem::replace(&mut self.anim.frames[i], Bitmap::new(0, 0, 0));
         self.anim.frames[cur] = std::mem::replace(&mut self.canvas, next);
         self.anim.cur = i;
-        // Undo stays within a frame.
-        self.undo_save();
+        self.undo_reset();
         if self.ps.fx.base.is_some() {
             self.ps.fx.base = Some(std::sync::Arc::new(self.canvas.clone()));
         }
@@ -791,9 +794,9 @@ impl Dp {
             FormKind::LightTable => {
                 let lt = &mut self.anim.lt;
                 lt.dim = f.choice(0) == 1;
-                for i in 0..4 {
+                for (i, layer) in lt.layers.iter_mut().enumerate() {
                     let r = 1 + i * 3;
-                    lt.layers[i] = Layer {
+                    *layer = Layer {
                         on: f.choice(r) == 1,
                         offset: f.number(r + 1),
                         dim: f.number(r + 2),

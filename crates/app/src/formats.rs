@@ -1,6 +1,7 @@
-//! Pictures in the usual formats: PNG, GIF (animated too), JPEG and BMP,
-//! read into palette pictures and written from them. IFF files are in the
-//! engine (`iff.rs`, `anim.rs`).
+//! Pictures in the usual formats: PNG (and animated APNG), GIF (animated
+//! too), JPEG, BMP, WebP (animated too), TIFF and PCX, read into palette
+//! pictures and written from them. IFF files (ILBM, PC DeluxePaint's PBM,
+//! ANIM) are in the engine (`iff.rs`, `anim.rs`).
 
 use std::io::Cursor;
 use std::path::Path;
@@ -13,10 +14,15 @@ use dpaint_engine::quantize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Iff,
+    /// PC DeluxePaint's IFF PBM (`.lbm`).
+    Pbm,
     Png,
     Gif,
     Jpeg,
     Bmp,
+    Webp,
+    Tiff,
+    Pcx,
 }
 
 impl Format {
@@ -24,11 +30,15 @@ impl Format {
     pub fn of(path: &Path) -> Option<Format> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         Some(match ext.as_str() {
-            "iff" | "ilbm" | "lbm" | "pic" | "brush" | "anim" | "anbr" => Format::Iff,
-            "png" => Format::Png,
+            "iff" | "ilbm" | "pic" | "brush" | "anim" | "anbr" => Format::Iff,
+            "lbm" => Format::Pbm,
+            "png" | "apng" => Format::Png,
             "gif" => Format::Gif,
             "jpg" | "jpeg" => Format::Jpeg,
             "bmp" => Format::Bmp,
+            "webp" => Format::Webp,
+            "tif" | "tiff" => Format::Tiff,
+            "pcx" => Format::Pcx,
             _ => return None,
         })
     }
@@ -36,10 +46,14 @@ impl Format {
     pub fn name(self) -> &'static str {
         match self {
             Format::Iff => "IFF",
+            Format::Pbm => "IFF PBM",
             Format::Png => "PNG",
             Format::Gif => "GIF",
             Format::Jpeg => "JPEG",
             Format::Bmp => "BMP",
+            Format::Webp => "WebP",
+            Format::Tiff => "TIFF",
+            Format::Pcx => "PCX",
         }
     }
 }
@@ -72,7 +86,7 @@ fn argb(r: u8, g: u8, b: u8, a: u8) -> u32 {
 
 fn rgb_list(bytes: &[u8]) -> Vec<Rgb> {
     bytes
-        .chunks_exact(3)
+        .as_chunks::<3>().0.iter()
         .map(|c| (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32)
         .collect()
 }
@@ -97,9 +111,9 @@ fn decode_png(data: &[u8]) -> Result<Decoded, String> {
     let (w, h) = (info.width as usize, info.height as usize);
     let buf = &buf[..info.buffer_size()];
     let px: Vec<u32> = match info.color_type {
-        png::ColorType::Rgba => buf.chunks_exact(4).map(|c| argb(c[0], c[1], c[2], c[3])).collect(),
-        png::ColorType::Rgb => buf.chunks_exact(3).map(|c| argb(c[0], c[1], c[2], 255)).collect(),
-        png::ColorType::GrayscaleAlpha => buf.chunks_exact(2).map(|c| argb(c[0], c[0], c[0], c[1])).collect(),
+        png::ColorType::Rgba => buf.as_chunks::<4>().0.iter().map(|c| argb(c[0], c[1], c[2], c[3])).collect(),
+        png::ColorType::Rgb => buf.as_chunks::<3>().0.iter().map(|c| argb(c[0], c[1], c[2], 255)).collect(),
+        png::ColorType::GrayscaleAlpha => buf.as_chunks::<2>().0.iter().map(|c| argb(c[0], c[0], c[0], c[1])).collect(),
         png::ColorType::Grayscale => buf.iter().map(|&v| argb(v, v, v, 255)).collect(),
         png::ColorType::Indexed => return Err("unexpanded PNG palette".into()),
     };
@@ -155,6 +169,74 @@ fn decode_gif(data: &[u8]) -> Result<Decoded, String> {
     Ok(Decoded { w, h, frames, source: global.map(|p| (p, xpc)), delays })
 }
 
+/// An animation the `image` crate decodes (APNG, animated WebP): its
+/// frames as shown, each with its time.
+fn decode_frames<'a>(frames: image::Frames<'a>, source: Option<(Vec<Rgb>, Option<u8>)>) -> Result<Decoded, String> {
+    let mut out = Vec::new();
+    let mut delays = Vec::new();
+    let (mut w, mut h) = (0, 0);
+    for f in frames {
+        let f = f.map_err(|e| e.to_string())?;
+        let (num, den) = f.delay().numer_denom_ms();
+        delays.push(num.checked_div(den).unwrap_or(0));
+        let buf = f.into_buffer();
+        (w, h) = (buf.width() as usize, buf.height() as usize);
+        out.push(buf.pixels().map(|p| argb(p[0], p[1], p[2], p[3])).collect());
+    }
+    if out.is_empty() {
+        return Err("no frames".into());
+    }
+    Ok(Decoded { w, h, frames: out, source, delays })
+}
+
+/// A PNG: an APNG's frames, else the one picture.
+fn decode_png_any(data: &[u8]) -> Result<Decoded, String> {
+    use image::AnimationDecoder;
+    let d = image::codecs::png::PngDecoder::new(Cursor::new(data)).map_err(|e| e.to_string())?;
+    if d.is_apng().unwrap_or(false) {
+        let source = decode_png(data).ok().and_then(|p| p.source);
+        let a = d.apng().map_err(|e| e.to_string())?;
+        return decode_frames(a.into_frames(), source);
+    }
+    decode_png(data)
+}
+
+fn decode_webp(data: &[u8]) -> Result<Decoded, String> {
+    use image::AnimationDecoder;
+    let d = image::codecs::webp::WebPDecoder::new(Cursor::new(data)).map_err(|e| e.to_string())?;
+    if d.has_animation() {
+        return decode_frames(d.into_frames(), None);
+    }
+    decode_other(data)
+}
+
+fn decode_pcx(data: &[u8]) -> Result<Decoded, String> {
+    use dpaint_engine::pcx::{self, Pcx};
+    match pcx::read_pcx(data).ok_or("not a PCX picture")? {
+        Pcx::Indexed { bitmap, colors } => {
+            let px = bitmap
+                .pixels
+                .iter()
+                .map(|&p| colors.get(p as usize).copied().unwrap_or(0) | 0xff00_0000)
+                .collect();
+            Ok(Decoded {
+                w: bitmap.w as usize,
+                h: bitmap.h as usize,
+                frames: vec![px],
+                source: Some((colors, None)),
+                delays: vec![0],
+            })
+        }
+        Pcx::Rgb { w, h, px } => Ok(Decoded {
+            w: w as usize,
+            h: h as usize,
+            frames: vec![px.iter().map(|c| c | 0xff00_0000).collect()],
+            source: None,
+            delays: vec![0],
+        }),
+    }
+}
+
 /// Any other format the `image` crate reads: JPEG, BMP and the rest.
 fn decode_other(data: &[u8]) -> Result<Decoded, String> {
     let img = image::load_from_memory(data).map_err(|e| e.to_string())?.to_rgba8();
@@ -168,9 +250,13 @@ fn decode_other(data: &[u8]) -> Result<Decoded, String> {
 /// order); more colors become the best 256, dithered if asked.
 pub fn read(data: &[u8], dither: bool) -> Result<Picture, String> {
     let d = if data.starts_with(b"\x89PNG") {
-        decode_png(data)?
+        decode_png_any(data)?
     } else if data.starts_with(b"GIF8") {
         decode_gif(data)?
+    } else if data.len() > 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+        decode_webp(data)?
+    } else if data.first() == Some(&0x0a) && data.get(2) == Some(&1) {
+        decode_pcx(data)?
     } else {
         decode_other(data)?
     };
@@ -205,6 +291,57 @@ pub fn write_png(bm: &Bitmap, colors: &[Rgb], transparent: Option<u8>) -> Result
         w.write_image_data(&bm.pixels).map_err(|e| e.to_string())?;
     }
     Ok(out)
+}
+
+/// An animated PNG (APNG) that loops, each frame shown for `delay_ms`.
+pub fn write_apng(frames: &[&Bitmap], colors: &[Rgb], delay_ms: u32) -> Result<Vec<u8>, String> {
+    let bm = frames[0];
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, bm.w as u32, bm.h as u32);
+        e.set_color(png::ColorType::Indexed);
+        e.set_depth(png::BitDepth::Eight);
+        e.set_palette(rgb_bytes(colors));
+        e.set_animated(frames.len() as u32, 0).map_err(|e| e.to_string())?;
+        e.set_frame_delay(delay_ms.min(65535) as u16, 1000).map_err(|e| e.to_string())?;
+        let mut w = e.write_header().map_err(|e| e.to_string())?;
+        for f in frames {
+            w.write_image_data(&f.pixels).map_err(|e| e.to_string())?;
+        }
+        w.finish().map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+fn rgba_image(bm: &Bitmap, colors: &[Rgb], transparent: Option<u8>) -> Vec<u8> {
+    bm.pixels
+        .iter()
+        .flat_map(|&p| {
+            let c = colors.get(p as usize).copied().unwrap_or(0);
+            let a = if Some(p) == transparent { 0 } else { 255 };
+            [(c >> 16) as u8, (c >> 8) as u8, c as u8, a]
+        })
+        .collect()
+}
+
+/// A lossless WebP.
+pub fn write_webp(bm: &Bitmap, colors: &[Rgb], transparent: Option<u8>) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    let mut out = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut out)
+        .write_image(&rgba_image(bm, colors, transparent), bm.w as u32, bm.h as u32, image::ExtendedColorType::Rgba8)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// A TIFF, in full color.
+pub fn write_tiff(bm: &Bitmap, colors: &[Rgb]) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    let mut out = Cursor::new(Vec::new());
+    image::codecs::tiff::TiffEncoder::new(&mut out)
+        .write_image(&rgb_image(bm, colors), bm.w as u32, bm.h as u32, image::ExtendedColorType::Rgb8)
+        .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
 }
 
 /// A GIF: one frame, or an animation that loops, each frame shown for
@@ -275,7 +412,10 @@ pub fn write(fmt: Format, bm: &Bitmap, colors: &[Rgb], transparent: Option<u8>) 
         Format::Gif => write_gif(&[bm], colors, 100, transparent),
         Format::Jpeg => write_jpeg(bm, colors),
         Format::Bmp => write_bmp(bm, colors),
-        Format::Iff => Err("IFF is written by iff.rs".into()),
+        Format::Webp => write_webp(bm, colors, transparent),
+        Format::Tiff => write_tiff(bm, colors),
+        Format::Pcx => Ok(dpaint_engine::pcx::write_pcx(bm, colors)),
+        Format::Iff | Format::Pbm => Err("IFF is written by iff.rs".into()),
     }
 }
 

@@ -17,6 +17,8 @@ pub enum After {
     New(usize),
     OpenPicture,
     OpenAnim,
+    /// File ▸ Open Recent's file.
+    OpenRecent(usize),
     Clear,
     Depth(u32),
     /// Camera Move ▸ New: its frames replace the animation.
@@ -151,7 +153,7 @@ impl Dp {
     /// Does `after`, first asking when it would lose something.
     pub fn guarded(&mut self, after: After) {
         let req = match after {
-            After::Quit | After::New(_) | After::OpenPicture | After::OpenAnim => {
+            After::Quit | After::New(_) | After::OpenPicture | After::OpenAnim | After::OpenRecent(_) => {
                 if !self.modified() {
                     return self.proceed(after);
                 }
@@ -250,6 +252,7 @@ impl Dp {
             After::Clear => self.clear_to_bg(),
             After::Depth(d) => self.set_depth(d),
             After::CameraNew => self.camera_make(crate::camera::Make::New),
+            After::OpenRecent(i) => self.open_recent(i),
             After::LossySave => {}
         }
     }

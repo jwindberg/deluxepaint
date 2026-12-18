@@ -209,11 +209,10 @@ impl MoveReq {
 
     /// Ends typing into the focused field, keeping what was typed.
     fn commit(&mut self) {
-        if let (Some(i), Some(t)) = (self.focus, self.typed.take()) {
-            if let Ok(v) = t.parse::<i32>() {
+        if let (Some(i), Some(t)) = (self.focus, self.typed.take())
+            && let Ok(v) = t.parse::<i32>() {
                 self.set(i, v);
             }
-        }
     }
 
     fn lit(&self, b: Btn) -> bool {

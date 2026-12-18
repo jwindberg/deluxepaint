@@ -18,16 +18,25 @@ use crate::formats::{self, Format};
 use crate::requesters::Requester;
 
 const ILBM_EXT: [&str; 5] = ["iff", "ilbm", "lbm", "pic", "brush"];
-const IMAGE_EXT: [&str; 5] = ["png", "gif", "jpg", "jpeg", "bmp"];
-const ALL_PICTURES: [&str; 10] = ["iff", "ilbm", "lbm", "pic", "brush", "png", "gif", "jpg", "jpeg", "bmp"];
+const IMAGE_EXT: [&str; 10] = ["png", "apng", "gif", "jpg", "jpeg", "bmp", "webp", "tif", "tiff", "pcx"];
+const ALL_PICTURES: [&str; 15] = [
+    "iff", "ilbm", "lbm", "pic", "brush", "png", "apng", "gif", "jpg", "jpeg", "bmp", "webp", "tif", "tiff", "pcx",
+];
 /// Save As's choices, IFF first.
-const SAVE_FORMATS: [(&str, &[&str]); 5] = [
-    ("IFF ILBM", &["iff", "ilbm", "lbm"]),
+const SAVE_FORMATS: [(&str, &[&str]); 9] = [
+    ("IFF ILBM", &["iff", "ilbm"]),
     ("PNG", &["png"]),
     ("GIF", &["gif"]),
     ("JPEG", &["jpg", "jpeg"]),
     ("BMP", &["bmp"]),
+    ("WebP", &["webp"]),
+    ("TIFF", &["tif", "tiff"]),
+    ("PCX", &["pcx"]),
+    ("IFF PBM (PC DeluxePaint)", &["lbm"]),
 ];
+/// Anim ▸ Save's choices.
+const ANIM_FORMATS: [(&str, &[&str]); 3] =
+    [("IFF ANIM", &["anim", "iff"]), ("GIF", &["gif"]), ("Animated PNG", &["png", "apng"])];
 const PAL_EXT: [&str; 3] = ["pal", "set", "iff"];
 const ANIM_EXT: [&str; 3] = ["anim", "anbr", "iff"];
 
@@ -48,7 +57,7 @@ fn open_dialog(title: &str, dir: Option<&PathBuf>) -> Option<PathBuf> {
         .set_title(title)
         .add_filter("Pictures", &ALL_PICTURES)
         .add_filter("IFF ILBM", &ILBM_EXT)
-        .add_filter("PNG, GIF, JPEG, BMP", &IMAGE_EXT)
+        .add_filter("PNG, GIF, JPEG, BMP, WebP, TIFF, PCX", &IMAGE_EXT)
         .add_filter("All files", &["*"]);
     if let Some(dir) = dir.and_then(|p| p.parent()) {
         d = d.set_directory(dir);
@@ -142,7 +151,7 @@ pub fn read_picture(path: &Path, dither: bool) -> Result<Opened, String> {
 /// The picture in a format.
 fn encode_picture(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
     let colors = &dp.colors[..dp.n_colors];
-    if fmt != Format::Iff {
+    if !matches!(fmt, Format::Iff | Format::Pbm) {
         return formats::write(fmt, &dp.canvas, colors, None);
     }
     let (xa, ya, camg) = aspect(dp);
@@ -159,7 +168,7 @@ fn encode_picture(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
         page_h: dp.canvas.h as i16,
         camg,
     };
-    Ok(iff::write_ilbm(&ilbm))
+    Ok(if fmt == Format::Pbm { iff::write_pbm(&ilbm) } else { iff::write_ilbm(&ilbm) })
 }
 
 /// The animation in a format: an IFF ANIM or an animated GIF.
@@ -167,6 +176,7 @@ fn encode_anim(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
     let frames: Vec<&Bitmap> = (0..dp.n_frames()).map(|i| dp.frame(i)).collect();
     match fmt {
         Format::Gif => formats::write_gif(&frames, &dp.colors[..dp.n_colors], 1000 / dp.anim.fps.max(1), None),
+        Format::Png => formats::write_apng(&frames, &dp.colors[..dp.n_colors], 1000 / dp.anim.fps.max(1)),
         Format::Iff => {
             let (w, h) = (dp.canvas.w, dp.canvas.h);
             let first = anim_header(dp, w, h, iff::MSK_NONE, dp.ps.bg as u16);
@@ -174,7 +184,7 @@ fn encode_anim(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
             let jiffies = (60 / dp.anim.fps.max(1)).max(1);
             Ok(anim::write_anim(&first, &frames, jiffies))
         }
-        _ => Err("animations save as IFF ANIM or GIF".into()),
+        _ => Err("animations save as IFF ANIM, GIF or APNG".into()),
     }
 }
 
@@ -189,7 +199,7 @@ pub struct PendingSave {
 /// What a save in a format other than IFF drops, worth a warning.
 fn losses(dp: &Dp, fmt: Format) -> Vec<&'static str> {
     let mut v = Vec::new();
-    if fmt == Format::Iff {
+    if matches!(fmt, Format::Iff | Format::Pbm) {
         return v;
     }
     // Ranges the user set (or a file brought), not the starting ones.
@@ -201,6 +211,9 @@ fn losses(dp: &Dp, fmt: Format) -> Vec<&'static str> {
     if fmt == Format::Jpeg {
         v.push("exact colors: JPEG approximates them, and has no palette");
     }
+    if matches!(fmt, Format::Webp | Format::Tiff) {
+        v.push("the palette's order and unused colors (it keeps full colors)");
+    }
     v
 }
 
@@ -209,8 +222,8 @@ fn losses(dp: &Dp, fmt: Format) -> Vec<&'static str> {
 /// for each file. `then` goes on after the save (`confirm.rs`).
 fn save_doc(dp: &mut Dp, path: PathBuf, anim: bool, then: Option<After>) {
     let fmt = Format::of(&path).unwrap_or(Format::Iff);
-    if anim && !matches!(fmt, Format::Iff | Format::Gif) {
-        dp.message(" Animations save as ANIM or GIF:", &file_name(&path));
+    if anim && !matches!(fmt, Format::Iff | Format::Gif | Format::Png) {
+        dp.message(" Animations save as ANIM, GIF or APNG:", &file_name(&path));
         return;
     }
     let lost = losses(dp, fmt);
@@ -241,6 +254,7 @@ fn write_doc(dp: &mut Dp, path: &Path, anim: bool, then: Option<After>) {
     let data = if anim { encode_anim(dp, fmt) } else { encode_picture(dp, fmt) };
     match data.and_then(|d| std::fs::write(path, d).map_err(|e| e.to_string())) {
         Ok(()) => {
+            dp.note_recent(path);
             if anim {
                 dp.anim.path = Some(path.to_path_buf());
                 dp.mark_saved();
@@ -264,8 +278,8 @@ fn write_doc(dp: &mut Dp, path: &Path, anim: bool, then: Option<After>) {
 fn save_brush(dp: &mut Dp, path: &Path) {
     let Some(b) = dp.brush.clone() else { return };
     let fmt = Format::of(path).unwrap_or(Format::Iff);
-    if fmt != Format::Iff {
-        let clear = matches!(fmt, Format::Png | Format::Gif).then_some(b.xpcolor);
+    if !matches!(fmt, Format::Iff | Format::Pbm) {
+        let clear = matches!(fmt, Format::Png | Format::Gif | Format::Webp).then_some(b.xpcolor);
         match formats::write(fmt, &b.pict, &dp.colors[..dp.n_colors], clear)
             .and_then(|d| std::fs::write(path, d).map_err(|e| e.to_string()))
         {
@@ -388,9 +402,9 @@ pub fn save_palette(dp: &mut Dp, path: &Path) {
 fn open_anim_dialog(title: &str, dir: Option<&PathBuf>) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new()
         .set_title(title)
-        .add_filter("Animations", &["anim", "anbr", "iff", "gif"])
+        .add_filter("Animations", &["anim", "anbr", "iff", "gif", "png", "apng", "webp"])
         .add_filter("IFF ANIM", &ANIM_EXT)
-        .add_filter("GIF", &["gif"])
+        .add_filter("GIF, APNG, WebP", &["gif", "png", "apng", "webp"])
         .add_filter("All files", &["*"]);
     if let Some(dir) = dir.and_then(|p| p.parent()) {
         d = d.set_directory(dir);
@@ -440,13 +454,13 @@ pub fn load_anim(dp: &mut Dp, path: &Path) {
                 .collect();
             dp.set_frames(frames);
             // The rate the file gives, in jiffies (1/60 s) a frame.
-            if let Some(&j) = a.jiffies.get(1).or(a.jiffies.first()) {
-                if j > 0 {
+            if let Some(&j) = a.jiffies.get(1).or(a.jiffies.first())
+                && j > 0 {
                     dp.anim.fps = (60 / j).clamp(1, 60);
                 }
-            }
             dp.anim.path = Some(path.to_path_buf());
             dp.mark_saved();
+            dp.note_recent(path);
         }
         Err(_) => load_picture(dp, path),
     }
@@ -551,6 +565,7 @@ pub fn load_picture(dp: &mut Dp, path: &Path) {
     match read_picture(path, dp.dither) {
         Ok(Opened { ilbm, more, delay_ms }) => {
             dp.set_picture(&ilbm.bitmap, &ilbm.colors, &ilbm.ranges, ilbm.depth as u32);
+            dp.note_recent(path);
             if more.is_empty() {
                 dp.pic_path = Some(path.to_path_buf());
                 // Into a frame of an animation, it is a change to the animation.
@@ -664,7 +679,7 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
                 "Save Animation",
                 dp.anim.path.as_ref(),
                 "animation.anim",
-                &[("IFF ANIM", &["anim", "iff"]), ("GIF", &["gif"])],
+                &ANIM_FORMATS,
                 None,
             ) {
                 save_doc(dp, p, true, None);
@@ -696,7 +711,7 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
                         "Save Animation",
                         None,
                         "animation.anim",
-                        &[("IFF ANIM", &["anim", "iff"]), ("GIF", &["gif"])],
+                        &ANIM_FORMATS,
                         None,
                     )
                 } else {

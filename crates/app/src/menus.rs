@@ -84,6 +84,13 @@ pub enum Cmd {
     NextRange,
     // Edit
     Undo,
+    Redo,
+    Copy,
+    Print,
+    About,
+    OpenRecent(usize),
+    ClearRecent,
+    Paste,
     Clear,
     // Picture
     SymCenter,
@@ -205,8 +212,10 @@ pub fn build() -> Vec<Menu> {
             items: vec![
                 sub("New", new_items),
                 it("Open…", "Ctrl+O", Cmd::Load),
+                sub("Open Recent", recent_items(&[])),
                 sep(it("Save", "Ctrl+S", Cmd::Save)),
                 it("Save As…", "Ctrl+Shift+S", Cmd::SaveAs),
+                sep(it("Print…", "Ctrl+P", Cmd::Print)),
                 sep(it("Dither Full-Color Pictures", "", Cmd::Dither)),
                 sep(it("Quit", "Ctrl+Q", Cmd::Quit)),
             ],
@@ -215,6 +224,9 @@ pub fn build() -> Vec<Menu> {
             title: "Edit",
             items: vec![
                 it("Undo", "Ctrl+Z", Cmd::Undo),
+                it("Redo", "Ctrl+Shift+Z", Cmd::Redo),
+                sep(it("Copy", "Ctrl+C", Cmd::Copy)),
+                it("Paste as Brush", "Ctrl+V", Cmd::Paste),
                 sep(it("Clear Picture", "K", Cmd::Clear)),
             ],
         },
@@ -459,7 +471,40 @@ pub fn build() -> Vec<Menu> {
                 it("Brush at Pointer", "", Cmd::PaintCursor),
             ],
         },
+        Menu {
+            title: "Help",
+            items: vec![it("About DeluxePaint", "", Cmd::About)],
+        },
     ]
+}
+
+fn recent_items(names: &[String]) -> Vec<Item> {
+    let mut v: Vec<Item> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| it(n, "", Cmd::OpenRecent(i)))
+        .collect();
+    let mut clear = it("Clear Menu", "", Cmd::ClearRecent);
+    clear.sep = !v.is_empty();
+    clear.enabled = !v.is_empty();
+    if v.is_empty() {
+        let mut none = it("No Recent Files", "", Cmd::ClearRecent);
+        none.enabled = false;
+        v.push(none);
+    }
+    v.push(clear);
+    v
+}
+
+/// File ▸ Open Recent lists these names.
+pub fn set_recent(menus: &mut [Menu], names: &[String]) {
+    for m in menus.iter_mut() {
+        for item in m.items.iter_mut() {
+            if item.label == "Open Recent" {
+                item.sub = recent_items(names);
+            }
+        }
+    }
 }
 
 /// Visits every item, submenus included.

@@ -9,10 +9,12 @@
 mod dp;
 mod draw;
 mod files;
+mod history;
 mod formats;
 mod library;
 mod anim;
 mod camera;
+mod clipboard;
 mod confirm;
 mod forms;
 mod icons;
@@ -22,6 +24,11 @@ mod mixer;
 mod movereq;
 mod modes;
 mod panel;
+mod prefs;
+mod print;
+#[cfg(target_os = "macos")]
+mod macos;
+mod icon;
 mod render;
 mod requesters;
 mod screen;
@@ -190,6 +197,11 @@ impl App {
             self.buttons = 0;
             self.dp.capture = None;
             if files::handle(&mut self.dp, r) {
+                let win = self.graphics.as_ref().map(|g| {
+                    let s = g.window.inner_size().to_logical::<f64>(g.window.scale_factor());
+                    ((s.width, s.height), g.window.is_maximized())
+                });
+                self.dp.save_prefs(win);
                 event_loop.exit();
                 return;
             }
@@ -275,11 +287,22 @@ impl ApplicationHandler for App {
         let avail = avail.to_logical::<f64>(sf);
         let want_w = (self.dp.canvas.w + panel::WIDTH + 40) as f64;
         let want_h = (self.dp.canvas.h + dp::MBAR_H + dp::STATUS_H + 40) as f64;
+        // The size it had last time, if it fits.
+        let (want_w, want_h, maximized) = match self.dp.prefs.as_ref() {
+            Some(p) if p.window.is_some() => {
+                let (w, h) = p.window.unwrap();
+                (w, h, p.maximized)
+            }
+            Some(p) => (want_w, want_h, p.maximized),
+            None => (want_w, want_h, false),
+        };
         let attrs = Window::default_attributes()
             .with_title("DeluxePaint")
+            .with_window_icon(winit::window::Icon::from_rgba(icon::rgba(64), 64, 64).ok())
+            .with_maximized(maximized)
             .with_inner_size(LogicalSize::new(
-                want_w.clamp(640.0, avail.width * 0.9),
-                want_h.clamp(560.0, avail.height * 0.9),
+                want_w.clamp(640.0, avail.width * 0.95),
+                want_h.clamp(560.0, avail.height * 0.95),
             ))
             .with_min_inner_size(LogicalSize::new(480.0, 520.0));
         let window = Rc::new(
@@ -314,7 +337,7 @@ impl ApplicationHandler for App {
             pointer: None,
         });
         if let Some(p) = self.start_file.take() {
-            files::load_picture(&mut self.dp, &p);
+            self.dp.open_path(&p);
         }
         self.request_redraw();
     }
@@ -458,6 +481,12 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        for p in macos::take_opened_files() {
+            self.dp.open_from_system(&p);
+            self.handle_requests(event_loop);
+            self.request_redraw();
+        }
         let now = Instant::now();
         if now >= self.next_tick {
             self.dp.tick();
@@ -510,8 +539,11 @@ fn main() {
         }
     }
     let mut dp = Dp::new(Format::new(depth), size.0, size.1);
+    dp.apply_prefs(&prefs::Prefs::load());
     dp.mark_saved();
     let event_loop = EventLoop::new().expect("starting the event loop");
+    #[cfg(target_os = "macos")]
+    macos::listen_for_opened_files();
     let mut app = App::new(dp, file);
     event_loop
         .run_app(&mut app)

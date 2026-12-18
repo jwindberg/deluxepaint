@@ -244,11 +244,10 @@ fn first_reltime(form: &[u8]) -> u32 {
 fn with_bmhd(form: &[u8], first: &[u8]) -> Vec<u8> {
     let has = chunks(&form[4..]).iter().any(|(id, _)| *id == b"BMHD");
     let mut inner = b"ILBM".to_vec();
-    if !has {
-        if let Some((_, bmhd)) = chunks(&first[4..]).into_iter().find(|(id, _)| *id == b"BMHD") {
+    if !has
+        && let Some((_, bmhd)) = chunks(&first[4..]).into_iter().find(|(id, _)| *id == b"BMHD") {
             push_chunk(&mut inner, b"BMHD", bmhd);
         }
-    }
     inner.extend_from_slice(&form[4..]);
     let mut out = b"FORM".to_vec();
     out.extend_from_slice(&(inner.len() as u32).to_be_bytes());

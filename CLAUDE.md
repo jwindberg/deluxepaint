@@ -43,6 +43,13 @@ framebuffer.
   `target/debug/DeluxePaint --snapshot out.png "<script>" [WxH]` (see
   `crates/app/src/snapshot.rs`) and look at the PNG (`DP_SNAPSHOT_SCALE=2` renders as on a 2x display). Don't drive the real
   window with xdotool: window searches can match the user's own windows.
+- Releases follow the sibling RandomCard's setup: one version in the root
+  `Cargo.toml`, `tools/bump_version.sh`, a `v*` tag runs
+  `.github/workflows/release.yml` (RELEASING.md). Packaging files are in
+  `packaging/`; the icon is drawn by `crates/app/src/icon.rs`. Mac and
+  Windows code can be checked here with `cargo clippy --target
+  aarch64-apple-darwin` / `x86_64-pc-windows-msvc`; the user tests it on
+  those machines.
 - `ROADMAP.md` holds the phases, what's done and next, the unscheduled list
   and the user's decisions. Keep it up to date as work finishes or plans
   change.

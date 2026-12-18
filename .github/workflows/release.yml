@@ -1,0 +1,161 @@
+# Builds the installers for a version tag (v1.2.3, matching the version in
+# Cargo.toml) and attaches them to a draft pre-release, to be published by
+# hand. Run it by hand (Actions → Release → Run workflow) to build the
+# installers without making a release. RELEASING.md tells the steps.
+#
+# The repository is private, and so are its releases: DeluxePaint is built
+# from source licensed for non-commercial use, never to be redistributed.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        name: Read the version, and check the tag matches it
+        run: |
+          version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag $GITHUB_REF_NAME doesn't match Cargo.toml's version $version" >&2
+            exit 1
+          fi
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - name: Make DeluxePaint.app (Apple silicon and Intel) and its disk image
+        run: tools/make_mac_app.sh --universal --dmg dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/DeluxePaint-*-macOS.dmg
+
+  linux:
+    needs: version
+    name: linux (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      # A Linux program runs only where glibc is at least as new as the one it
+      # was built against, so build in manylinux2014 (CentOS 7, glibc 2.17):
+      # the packages then run on any glibc-based distro from 2014 on.
+      - name: Build (manylinux2014, glibc 2.17)
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            quay.io/pypa/manylinux2014_${{ matrix.arch }} \
+            bash -euo pipefail -c '
+              curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+              . "$HOME/.cargo/env"
+              cargo build --release --locked
+              cargo run --release --locked -p deluxepaint --example make_icons -- icons
+              chown -R "$HOST_UID:$HOST_GID" target icons
+            '
+      - name: Check it needs no glibc newer than 2.17
+        run: |
+          bin=target/release/DeluxePaint
+          objdump -p "$bin" | grep NEEDED
+          max=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n 1)
+          echo "Needs glibc $max"
+          if [ "$(printf '%s\n' "$max" 2.17 | sort -V | tail -n 1)" != 2.17 ]; then
+            echo "DeluxePaint needs glibc $max, newer than 2.17" >&2
+            exit 1
+          fi
+      - name: Install appstream (appimagetool checks the metadata with it)
+        run: sudo apt-get update && sudo apt-get install -y appstream
+      - name: Make the .deb and the AppImage
+        run: |
+          curl -sSfL -o appimagetool \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage"
+          chmod +x appimagetool
+          APPIMAGETOOL="$PWD/appimagetool" DP_ICONS="$PWD/icons" tools/make_linux_packages.sh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/*.AppImage
+            dist/*.deb
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked
+      - name: Check it needs no Visual C++ runtime
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -find "VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $dependents = & $dumpbin /nologo /dependents target/release/DeluxePaint.exe
+          $dependents
+          if ($dependents -match "VCRUNTIME|MSVCP|api-ms-win-crt|ucrtbase") {
+            Write-Error "DeluxePaint.exe needs the Visual C++ runtime"
+            exit 1
+          }
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $version = "${{ needs.version.outputs.version }}"
+          cargo run --release --locked -p deluxepaint --example make_icons -- target/icons
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DVersion=$version" packaging\windows\DeluxePaint.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Zip (to run without installing)
+        shell: pwsh
+        run: |
+          $version = "${{ needs.version.outputs.version }}"
+          New-Item -ItemType Directory DeluxePaint | Out-Null
+          Copy-Item target/release/DeluxePaint.exe DeluxePaint/
+          Copy-Item README.md DeluxePaint/
+          Compress-Archive DeluxePaint "target/installer/DeluxePaint-$version-windows-x64.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: target/installer/DeluxePaint-*
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [version, macos, linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: DeluxePaint ${{ needs.version.outputs.version }}
+          body_path: release-notes/${{ needs.version.outputs.version }}.md
+          draft: true
+          prerelease: true
+          files: dist/*

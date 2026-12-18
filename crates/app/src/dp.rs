@@ -175,7 +175,11 @@ pub struct Dp {
     pub anim: AnimState,
     /// When the undo copy is the picture before a resize: what changed
     /// size with it.
-    undo_extra: Option<Box<ResizeUndo>>,
+    pub(crate) undo_extra: Option<Box<ResizeUndo>>,
+    /// The frame the undo copy is of.
+    pub undo_frame: usize,
+    /// Undo and redo steps (`history.rs`).
+    pub history: crate::history::History,
     pub spare: Option<Bitmap>,
     pub spare_xpc: u8,
     new_spare: bool,
@@ -191,6 +195,13 @@ pub struct Dp {
     /// Color Set slots past the palette that hold a color (their colors
     /// are in `colors`).
     pub set_used: [bool; MAX_COLORS],
+    /// Saved preferences (`prefs.rs`); None in the snapshot tool, which
+    /// keeps none.
+    pub prefs: Option<crate::prefs::Prefs>,
+    /// File ▸ Open Recent, newest first.
+    pub recent: Vec<PathBuf>,
+    /// The system clipboard, made when first used (`clipboard.rs`).
+    pub clip: Option<arboard::Clipboard>,
     /// Full-color pictures are dithered as they open (File menu).
     pub dither: bool,
     /// Files the user was told a save loses something in (`files.rs`).
@@ -249,7 +260,7 @@ pub struct Dp {
     rng: u32,
     pub poly: Vec<(i32, i32)>,
     pub bp: (i32, i32),
-    prevp: (i32, i32),
+    pub(crate) prevp: (i32, i32),
     pub text: TextState,
     pub font_scale: i32,
     pub tgrid: (i32, i32),
@@ -387,8 +398,8 @@ pub struct PendingFill {
 pub const MAX_PIC: i32 = 8192;
 
 /// What a resize changed besides the picture, for Undo.
-struct ResizeUndo {
-    frames: Vec<Bitmap>,
+pub struct ResizeUndo {
+    pub(crate) frames: Vec<Bitmap>,
     spare: Option<Bitmap>,
     stencil: Option<Arc<Bitmap>>,
     fixed_bg: Option<Arc<Bitmap>>,
@@ -426,6 +437,8 @@ impl Dp {
             canvas: Bitmap::new(w, h, 0),
             undo: Bitmap::new(w, h, 0),
             undo_extra: None,
+            undo_frame: 0,
+            history: Default::default(),
             anim: AnimState::default(),
             spare: None,
             spare_xpc: 0,
@@ -435,6 +448,9 @@ impl Dp {
             load_br_colors: colors,
             pal_path: None,
             dither: true,
+            clip: None,
+            prefs: None,
+            recent: Vec::new(),
             mixer: None,
             mixer_shown: false,
             set_used: [false; MAX_COLORS],
@@ -748,12 +764,12 @@ impl Dp {
     /// The colors on screen: cycled if cycling, and while the menus are
     /// open, black, white and the two top colors they use (`FixMenCols`).
     pub fn display_colors(&self) -> [Rgb; MAX_COLORS] {
-        let cols = if self.cycling {
+        
+        if self.cycling {
             self.cyc_colors
         } else {
             self.colors
-        };
-        cols
+        }
     }
 
     pub fn set_color(&mut self, i: usize, c: Rgb) {
@@ -895,15 +911,14 @@ impl Dp {
     /// Steps the foreground color through its cycle range in Cycle mode
     /// (`CycPaint`).
     fn cyc_paint_step(&mut self) {
-        if self.cyc_paint && !self.ps.erasing {
-            if let Some((lo, hi)) = self.cyc_range {
+        if self.cyc_paint && !self.ps.erasing
+            && let Some((lo, hi)) = self.cyc_range {
                 let mut n = self.ps.fg + 1;
                 if n > hi {
                     n = lo;
                 }
                 self.ps.fg = n;
             }
-        }
     }
 
     // ------------------------------------------------------------------
@@ -974,6 +989,7 @@ impl Dp {
         );
         let has_anim_brush = self.anim.brush.is_some();
         let multi = self.n_frames() > 1;
+        let can_redo = self.history.can_redo();
         let brush = self.brush_defined();
         menus::for_each_item(&mut self.menus, |item| match item.cmd {
             Some(Cmd::Mode(i)) => {
@@ -1005,6 +1021,7 @@ impl Dp {
             | Some(Cmd::Play)
             | Some(Cmd::PlayOnce)
             | Some(Cmd::PingPong) => item.enabled = multi,
+            Some(Cmd::Redo) => item.enabled = can_redo,
             Some(Cmd::StencilRemake) => item.enabled = colors_made,
             Some(Cmd::StencilReverse) | Some(Cmd::StencilFree) => item.enabled = fx.0,
             Some(Cmd::StencilOn) => {
@@ -1269,34 +1286,25 @@ impl Dp {
 
     /// Makes the last change permanent: what Undo will go back to
     /// (`UndoSave`).
+    /// What changed since the last time is recorded as an undo step
+    /// (`history.rs`).
     pub fn undo_save(&mut self) {
-        if self.undo.w == self.canvas.w && self.undo.h == self.canvas.h {
-            self.undo.pixels.copy_from_slice(&self.canvas.pixels);
-        } else {
-            self.undo = self.canvas.clone();
-        }
-        self.undo_extra = None;
+        self.checkpoint();
+        self.undo_reset();
     }
 
-    /// Swaps the picture with the copy before the last change (`Undo`).
-    pub fn undo(&mut self) {
-        std::mem::swap(&mut self.canvas, &mut self.undo);
-        if let Some(x) = self.undo_extra.as_mut() {
-            // Undoing (or redoing) a resize: the rest changes size back.
-            std::mem::swap(&mut self.spare, &mut x.spare);
-            if x.frames.len() == self.anim.frames.len() {
-                std::mem::swap(&mut self.anim.frames, &mut x.frames);
-            }
-            std::mem::swap(&mut self.stencil, &mut x.stencil);
-            std::mem::swap(&mut self.fixed_bg, &mut x.fixed_bg);
-            let sym = (self.sym.cx, self.sym.cy);
-            (self.sym.cx, self.sym.cy) = x.sym;
-            x.sym = sym;
-            self.fix_mag();
+    /// Undoing (or redoing) a resize: the rest changes size back.
+    pub(crate) fn swap_resize(&mut self, x: &mut ResizeUndo) {
+        std::mem::swap(&mut self.spare, &mut x.spare);
+        if x.frames.len() == self.anim.frames.len() {
+            std::mem::swap(&mut self.anim.frames, &mut x.frames);
         }
-        if matches!(self.imode, IMode::Poly2) {
-            self.pnts[PE] = self.prevp;
-        }
+        std::mem::swap(&mut self.stencil, &mut x.stencil);
+        std::mem::swap(&mut self.fixed_bg, &mut x.fixed_bg);
+        let sym = (self.sym.cx, self.sym.cy);
+        (self.sym.cx, self.sym.cy) = x.sym;
+        x.sym = sym;
+        self.fix_mag();
     }
 
     pub fn clear_to_bg(&mut self) {
@@ -2735,7 +2743,6 @@ impl Dp {
             self.ps.paint_brush(&mut self.canvas, &clip, &b, bx.x, bx.y);
             self.ps.erasing = false;
         }
-        let mut b = b;
         b.xoffs = xoff;
         b.yoffs = yoff;
         self.brush = Some(b);
@@ -3363,7 +3370,12 @@ impl Dp {
         if self.ctrl {
             if let Key::Char(c) = k {
                 match c.to_ascii_lowercase() {
+                    'z' if self.shift => self.command(Cmd::Redo),
                     'z' => self.command(Cmd::Undo),
+                    'y' => self.command(Cmd::Redo),
+                    'c' => self.command(Cmd::Copy),
+                    'v' => self.command(Cmd::Paste),
+                    'p' => self.command(Cmd::Print),
                     'o' => self.command(Cmd::Load),
                     's' if self.shift => self.command(Cmd::SaveAs),
                     's' => self.command(Cmd::Save),
@@ -3463,6 +3475,7 @@ impl Dp {
                 's' => self.new_imode(IMode::Shade),
                 't' => self.new_imode(IMode::Text1),
                 'u' => self.undo(),
+                'U' => self.redo(),
                 'v' => self.new_imode(IMode::Vect),
                 'x' => self.br_flip_x(),
                 'y' => self.br_flip_y(),
@@ -3519,6 +3532,16 @@ impl Dp {
         match c {
             Cmd::New(i) => self.guarded(After::New(i)),
             Cmd::Undo => self.undo(),
+            Cmd::Redo => self.redo(),
+            Cmd::Copy => self.copy_to_clipboard(),
+            Cmd::Print => self.print(),
+            Cmd::About => self.message(
+                &format!(" DeluxePaint {}", env!("CARGO_PKG_VERSION")),
+                "After Dan Silva's 1986 original for the Amiga",
+            ),
+            Cmd::OpenRecent(i) => self.guarded(crate::confirm::After::OpenRecent(i)),
+            Cmd::ClearRecent => self.clear_recent(),
+            Cmd::Paste => self.paste_from_clipboard(),
             Cmd::Depth(d) => self.guarded(After::Depth(d)),
             Cmd::FillType => self.show_fill_type(),
             Cmd::PaintCursor => self.paint_curs_on = !self.paint_curs_on,
@@ -3691,6 +3714,8 @@ impl Dp {
             for p in self.canvas.pixels.iter_mut().chain(self.undo.pixels.iter_mut()).chain(frames) {
                 *p &= mask;
             }
+            // Steps would bring back colors the picture no longer has.
+            self.history_clear();
             if let Some(sp) = self.spare.as_mut() {
                 for p in sp.pixels.iter_mut() {
                     *p &= mask;
@@ -3803,8 +3828,15 @@ impl Dp {
     /// Resizes the picture by `f` (given a bitmap, the color for new area,
     /// and whether it is a mask), and with it the spare page, stencil and
     /// fixed background. Undo puts it all back.
+    /// Picture ▸ Canvas Size with the picture at the top left (the
+    /// snapshot tool).
+    pub fn canvas_size_to(&mut self, w: i32, h: i32) {
+        self.resize_all(w, h, |bm, fill, _| resize::canvas_size(bm, w, h, 0, 0, fill));
+    }
+
     fn resize_all(&mut self, w: i32, h: i32, f: impl Fn(&Bitmap, u8, bool) -> Bitmap) {
         self.abort_imode();
+        self.checkpoint();
         let bg = self.ps.bg;
         let old = std::mem::replace(&mut self.canvas, Bitmap::new(0, 0, 0));
         self.canvas = f(&old, bg, false);
@@ -3827,6 +3859,7 @@ impl Dp {
             sym: (self.sym.cx, self.sym.cy),
         };
         self.undo = old;
+        self.undo_frame = self.anim.cur;
         self.undo_extra = Some(Box::new(extra));
         self.sym.cx = w / 2;
         self.sym.cy = h / 2;
@@ -3842,6 +3875,7 @@ impl Dp {
         self.undo = Bitmap::new(w, h, c);
         self.undo_extra = None;
         self.reset_frames();
+        self.history_clear();
         self.spare = None;
         self.new_spare = true;
         self.sym.cx = w / 2;
@@ -3874,6 +3908,7 @@ impl Dp {
             *d = s & mask;
         }
         self.undo = self.canvas.clone();
+        self.history_clear();
         for (i, &c) in colors.iter().take(self.n_colors).enumerate() {
             self.colors[i] = c;
         }

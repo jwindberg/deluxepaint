@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The file types DeluxePaint owns, for desktops whose shared-mime-info
+     doesn't already know them. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="image/x-ilbm">
+    <comment>IFF ILBM picture</comment>
+    <magic priority="60">
+      <match type="string" value="ILBM" offset="8"/>
+      <match type="string" value="PBM " offset="8"/>
+    </magic>
+    <glob pattern="*.iff"/>
+    <glob pattern="*.ilbm"/>
+    <glob pattern="*.lbm"/>
+    <glob pattern="*.brush"/>
+  </mime-type>
+  <mime-type type="video/x-anim">
+    <comment>IFF ANIM animation</comment>
+    <magic priority="60">
+      <match type="string" value="ANIM" offset="8"/>
+    </magic>
+    <glob pattern="*.anim"/>
+    <glob pattern="*.anbr"/>
+  </mime-type>
+</mime-info>

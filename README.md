@@ -70,6 +70,15 @@ being added, following the DeluxePaint V manual
 > port is derived from it, so it is for personal use only. Do not publish or
 > distribute it.
 
+## Installing
+
+Each release has a Mac disk image, a Linux `.deb` and AppImage, and a
+Windows setup program (see `release-notes/` for each version, and
+RELEASING.md for making one). To build and install from source instead:
+`tools/install.sh` on Linux or a Mac (then `tools/make_mac_app.sh` for the
+Mac app), or `tools\install.ps1` on Windows; each offers to install Rust
+first and puts DeluxePaint in the app menu.
+
 ## Running
 
 ```sh
@@ -85,23 +94,38 @@ A picture named on the command line is opened at start.
 
 ## Files
 
-- **Opening** (File ▸ Open): IFF ILBM, PNG, GIF, JPEG and BMP, at their own
+- **Opening** (File ▸ Open): IFF ILBM and PBM (PC DeluxePaint), PNG and
+  APNG, GIF, JPEG, BMP, WebP, TIFF and PCX, at their own
   size and in their own colors. A picture of 256 colors or fewer opens
   exactly, and a PNG's or GIF's palette keeps its order. A full-color
   picture (a photo) gets the best 256 colors, dithered unless File ▸
-  Dither Full-Color Pictures is off. An animated GIF opens as an
-  animation.
+  Dither Full-Color Pictures is off. Animated GIFs, APNGs and WebPs open
+  as animations. File ▸ Open Recent lists the last ten files opened or
+  saved.
 - **Amiga pictures**: extra half-brite pictures open with their 64 colors,
   and HAM and 24-bit IFF pictures, brushes and animations (DeluxePaint V's
   fish AnimBrushes) open as palette pictures of the best 256 colors. The
   Amiga's display modes aren't emulated: these are only read.
-- **Saving**: Save As offers IFF, PNG, GIF, JPEG and BMP, and the extension
-  chooses. Save then keeps saving to that file in that format. When a
+- **Saving**: Save As offers IFF ILBM, PNG, GIF, JPEG, BMP, WebP
+  (lossless), TIFF, PCX and IFF PBM (`.lbm`, PC DeluxePaint), and the
+  extension chooses.
+- **Printing** (File ▸ Print, Ctrl+P): the picture, fitted to the page,
+  through the system's print dialog (on Linux, the desktop's print
+  service, xdg-desktop-portal). Save then keeps saving to that file in that format. When a
   format loses something (the color-cycling ranges you set, or JPEG's exact
-  colors), the first save to that file says what and offers IFF instead.
-  PNG, GIF and BMP keep the palette and pixels exactly. Anim ▸ Save writes
-  an IFF ANIM or an animated GIF, and brushes save as IFF, or PNG or GIF
-  with their transparent color.
+  colors, or WebP's and TIFF's palette order), the first save to that
+  file says what and offers IFF instead. PNG, GIF, BMP, PCX and PBM keep
+  the palette and pixels exactly. Anim ▸ Save writes an IFF ANIM, an
+  animated GIF or an animated PNG, and brushes save as IFF, or PNG, GIF or
+  WebP with their transparent color.
+- **Clipboard**: Edit ▸ Copy (Ctrl+C) puts the brush on the system
+  clipboard as an image, its transparent color clear (the picture, when
+  there is no brush). Edit ▸ Paste as Brush (Ctrl+V) makes the
+  clipboard's image the brush, in the nearest palette colors.
+- **Preferences** are kept between runs: the window's size, the View
+  menu's settings, dithering and the recent files, in
+  `~/.config/DeluxePaint/settings.txt` on Linux (the system's settings
+  folder elsewhere).
 
 ## Using it
 
@@ -109,7 +133,13 @@ A picture named on the command line is opened at start.
   the background color, which erases.
 - **Menus**: File, Edit, Picture, Brush, Mode, Effect, Anim, Font and View. Shortcuts:
   Ctrl+O open, Ctrl+S save, Ctrl+Shift+S save as, Ctrl+Z
-  undo, Ctrl+Q quit.
+  undo, Ctrl+Shift+Z or Ctrl+Y redo, Ctrl+Q quit.
+- **Undo and redo** go back and forward many steps (up to 200, or 256 MB
+  of changes), each a stroke, fill or other change. In an animation, each
+  step belongs to its frame, and undoing one goes to that frame. Painting
+  after undoing ends what Redo could bring back. Opening a picture,
+  setting the frames or going down to fewer colors starts the history
+  afresh. The undo button redoes with the right button.
 - **Scrolling**: the mouse wheel (Shift for sideways), the scrollbars, or
   the arrow keys.
 - **Zoom**: View ▸ Zoom In, Zoom Out, Actual Size and Fit in Window, from
@@ -144,8 +174,8 @@ A picture named on the command line is opened at start.
   between them. Preview shows the move as a wire frame; Draw paints it,
   Trails carries each frame on to the next, Fill paints the brush's whole
   plane. Go Back returns to the last stamp, Zero clears the numbers, and
-  Load… and Save… read and write DeluxePaint V's Move files. Undo undoes
-  only the last frame's stamp.
+  Load… and Save… read and write DeluxePaint V's Move files. Undo takes
+  the stamps back a frame at a time.
 - **Camera Move** (Anim ▸ Camera Move…, `Shift+N`): frames filmed by a
   camera moving over the spare page, which can be larger than the picture
   (Picture ▸ Spare Page ▸ Open into Spare… puts any picture there, its
@@ -234,7 +264,7 @@ A picture named on the command line is opened at start.
 | `g` / `G` | grid on/off, fixed grid | `m` / `n` | magnifier, center the view on the pointer |
 | Ctrl+= Ctrl+− Ctrl+0, Ctrl+wheel | zoom the view in, out, 100%; around the pointer | arrows | scroll |
 | `<` `>` | magnifier zoom | | |
-| `u` | undo | `K` | clear to the background color |
+| `u` / `U` | undo / redo | `K` | clear to the background color |
 | `j` | swap to the spare page | `p` | Color Mixer |
 | `Tab` | color cycling on/off | `F1`–`F8` | paint mode: Matte, Color, Replace, Smear, Shade, Blend, Cycle, Smooth |
 | `Alt+[` `Alt+]` | previous / next range | `F9` / `F10` | hide the status bar / the tool panel |
@@ -277,7 +307,10 @@ A picture named on the command line is opened at start.
   - `screen.rs`, `text.rs`: the indexed window buffer, interface colors and text
   - `input.rs`: mouse routing
   - `files.rs`: open and save, the dialogs, the lossy-format warning
-  - `formats.rs`: PNG, GIF, JPEG and BMP
+  - `formats.rs`: PNG and APNG, GIF, JPEG, BMP, WebP, TIFF, PCX
+  - `history.rs`: undo and redo
+  - `clipboard.rs`, `prefs.rs`: the clipboard, preferences and recent files
+  - `print.rs`: printing; `macos.rs`: files the Finder opens; `icon.rs`: the icon
   - `snapshot.rs`: a headless test harness
 - `assets/palettes` is generated by `tools/make_palettes.py`;
   `assets/brushes` and `assets/animbrushes` hold DeluxePaint V's

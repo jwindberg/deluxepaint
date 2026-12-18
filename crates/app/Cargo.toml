@@ -12,7 +12,7 @@ path = "src/main.rs"
 [dependencies]
 dpaint-engine = { path = "../engine" }
 font8x8 = "0.3"
-image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg", "bmp", "webp", "tiff"] }
 png = "0.18"
 gif = "0.14"
 rfd = "0.17"
@@ -21,3 +21,25 @@ winit = "0.30"
 fontdue = "0.9"
 resvg = { version = "0.45", default-features = false }
 dirs = "6"
+arboard = { version = "3", features = ["wayland-data-control"] }
+
+[dev-dependencies]
+miniz_oxide = "0.8.9"
+
+[build-dependencies]
+miniz_oxide = "0.8.9"
+winresource = { version = "0.1.34", default-features = false }
+
+# File ▸ Print, with each system's own print dialog (`print.rs`), and on a
+# Mac the files Finder opens with the app.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+miniz_oxide = "0.8.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSData", "NSGeometry", "NSString", "NSArray", "NSURL"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSResponder", "NSPrintOperation", "NSPrintInfo", "NSImageView", "NSImage", "NSView", "NSControl", "NSImageCell", "NSCell"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse"] }

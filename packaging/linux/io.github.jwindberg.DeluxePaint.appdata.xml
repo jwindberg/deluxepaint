@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.jwindberg.DeluxePaint</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <name>DeluxePaint</name>
+  <summary>Paint and animate pictures, after the Amiga's DeluxePaint</summary>
+  <description>
+    <p>
+      DeluxePaint re-creates Electronic Arts' DeluxePaint for the Amiga as a
+      modern desktop program: palette painting with brushes, stencils and
+      color cycling, perspective, and animation.
+    </p>
+    <p>
+      It opens and saves IFF pictures and animations as well as PNG, GIF,
+      JPEG, BMP, WebP, TIFF and PCX.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.jwindberg.DeluxePaint.desktop</launchable>
+  <developer id="io.github.jwindberg">
+    <name>jwindberg</name>
+  </developer>
+  <url type="homepage">https://github.com/jwindberg/deluxepaint</url>
+  <categories>
+    <category>Graphics</category>
+  </categories>
+  <provides>
+    <binary>deluxepaint</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-17"/>
+  </releases>
+</component>

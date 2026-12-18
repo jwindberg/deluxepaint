@@ -309,6 +309,7 @@ fn act_button(dp: &mut Dp, but: u8, i: i32) {
         // The magnifier's zoom (`MWZoom`): in, or out with Shift or the
         // right button.
         15 => dp.mw_zoom(if but == 2 || dp.shift { -1 } else { 1 }),
+        16 if but == 2 => dp.redo(),
         16 => dp.undo(),
         // With frames, the right button asks which to clear.
         17 if but == 2 && dp.n_frames() > 1 => {

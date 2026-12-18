@@ -15,6 +15,7 @@ use crate::screen::Screen;
 
 fn cmd(name: &str) -> Option<Cmd> {
     Some(match name {
+        "about" => Cmd::About,
         "palette" => Cmd::Palette,
         "brushpal" => Cmd::UseBrushPalette,
         "flipx" => Cmd::FlipH,
@@ -153,6 +154,11 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
                     }
                 }
             }
+            Some("canvas") => dp.canvas_size_to(n(1), n(2)),
+            // Preferences, from and to $XDG_CONFIG_HOME (point it away
+            // from the real ones).
+            Some("useprefs") => dp.apply_prefs(&crate::prefs::Prefs::load()),
+            Some("saveprefs") => dp.save_prefs(Some(((900.0, 700.0), false))),
             Some("savepic") => crate::files::save_to(&mut dp, std::path::Path::new(w[1]), false),
             Some("saveanim") => crate::files::save_to(&mut dp, std::path::Path::new(w[1]), true),
             Some("dither") => dp.dither = n(1) != 0,

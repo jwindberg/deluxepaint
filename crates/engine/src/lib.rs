@@ -12,6 +12,7 @@ pub mod filltype;
 pub mod geom;
 pub mod iff;
 pub mod paint;
+pub mod pcx;
 pub mod palette;
 pub mod movement;
 pub mod perspective;

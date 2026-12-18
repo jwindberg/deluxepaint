@@ -180,7 +180,7 @@ fn feedback(dp: &Dp, bm: &mut Bitmap) {
             let (cw, ch) = dp.char_size();
             let s = dp.font_scale;
             if up && dp.text.active {
-                if dp.text.blink / 20 % 2 == 0 {
+                if (dp.text.blink / 20).is_multiple_of(2) {
                     let r = Rect::new(dp.text.x, dp.text.y - 6 * s, cw, ch);
                     draw::xor_frame(bm, &clip, n, r);
                 }
