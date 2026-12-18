@@ -68,6 +68,9 @@ pub struct Ctx<'a> {
     pub spacing: Spacing,
     /// Seeds the airbrush spacing's scatter.
     pub seed: u32,
+    /// An RGB picture's flood fill tolerance (`rgbsel::similar`); None
+    /// fills only the seed's exact color.
+    pub tolerance: Option<u8>,
 }
 
 impl Ctx<'_> {
@@ -255,7 +258,12 @@ pub fn filled_spans(bm: &Bitmap, ps: &PaintState, c: &Ctx, op: Op, p: &Pts) -> O
             if ps.mode != PaintMode::Xor && into == ps.solid_color() && !uses_fill_type(ps, c) {
                 return Some(Vec::new());
             }
-            flood_spans(bm, &c.clip, x, y)
+            match c.tolerance {
+                Some(t) => dpaint_engine::fill::region_spans(bm, &c.clip, x, y, |p| {
+                    dpaint_engine::rgbsel::similar(p & 0xffffff, into & 0xffffff, t)
+                }),
+                None => flood_spans(bm, &c.clip, x, y),
+            }
         }
         _ => return None,
     })

@@ -394,7 +394,7 @@ fn show_view(s: &mut Screen, dp: &Dp, disp: &Bitmap, r: Rect) {
             dp.src_pos.1 + ((oy + sy) * down).div_euclid(up),
         )
     };
-    let stencil = dp.stencil.as_ref().filter(|_| dp.stencil_visible());
+    let stencil = dp.shown_stencil();
     // The LightTable's layers, shown in the picture's background.
     let lt = &dp.anim.lt;
     let layers: Vec<(&Bitmap, i32)> = if lt.on {

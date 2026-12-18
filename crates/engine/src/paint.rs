@@ -101,6 +101,10 @@ pub struct PaintState {
     /// An RGB picture: pixels, `fg` and `bg` are colors (0xRRGGBB), not
     /// palette indexes, and the modes that mix colors keep the mix.
     pub rgb: bool,
+    /// An RGB picture's Shade range (`set_shade_ramp`) and what Shade
+    /// made of each color.
+    shade_ramp: Option<Vec<Rgb>>,
+    shade_cache: RefCell<HashMap<(Pixel, bool), Option<Pixel>>>,
     /// The first dab of a stroke (smear and blend need a previous one).
     pub first_down: bool,
     smear_save: Option<Bitmap>,
@@ -219,6 +223,8 @@ impl PaintState {
             shade_high: (n_colors - 1) as Pixel,
             n_colors,
             rgb: false,
+            shade_ramp: None,
+            shade_cache: RefCell::new(HashMap::new()),
             first_down: true,
             smear_save: None,
             sm_last: 0,
@@ -493,6 +499,36 @@ impl PaintState {
         self.smear_save = None;
     }
 
+    /// What Shade turns color `c` into: the next color of the range up
+    /// (down when erasing), or nothing outside the range or at its end.
+    /// In an RGB picture the range's colors are a path through the color
+    /// cube: a color near it moves a quarter of a palette step along it.
+    fn shade_step(&self, c: Pixel) -> Option<Pixel> {
+        if let Some(ramp) = self.shade_ramp.as_deref() {
+            let key = (c, self.erasing);
+            if let Some(&r) = self.shade_cache.borrow().get(&key) {
+                return r;
+            }
+            let r = shade_rgb(ramp, c, if self.erasing { -0.25 } else { 0.25 });
+            self.shade_cache.borrow_mut().insert(key, r);
+            return r;
+        }
+        if self.erasing {
+            (c > self.shade_low && c <= self.shade_high).then(|| c - 1)
+        } else {
+            (c >= self.shade_low && c < self.shade_high).then(|| c + 1)
+        }
+    }
+
+    /// An RGB picture's Shade range: its colors, low to high (None:
+    /// Shade works on palette indexes).
+    pub fn set_shade_ramp(&mut self, ramp: Option<Vec<Rgb>>) {
+        if self.shade_ramp != ramp {
+            self.shade_ramp = ramp;
+            self.shade_cache.borrow_mut().clear();
+        }
+    }
+
     fn complement(&self, c: Pixel) -> Pixel {
         if self.rgb { c ^ 0xffffff } else { c ^ ((self.n_colors - 1) as Pixel) }
     }
@@ -584,13 +620,8 @@ impl PaintState {
         }
         match self.mode {
             PaintMode::Shade => {
-                let c = canvas.get(x, y);
-                if self.erasing {
-                    if c > self.shade_low && c <= self.shade_high {
-                        self.put(canvas, x, y, c - 1);
-                    }
-                } else if c >= self.shade_low && c < self.shade_high {
-                    self.put(canvas, x, y, c + 1);
+                if let Some(c) = self.shade_step(canvas.get(x, y)) {
+                    self.put(canvas, x, y, c);
                 }
             }
             PaintMode::Smear if self.painting && !self.erasing => {
@@ -723,13 +754,8 @@ impl PaintState {
                         if !opaque(xx, yy) {
                             continue;
                         }
-                        let c = canvas.get(xx, yy);
-                        if self.erasing {
-                            if c > self.shade_low && c <= self.shade_high {
-                                self.put(canvas, xx, yy, c - 1);
-                            }
-                        } else if c >= self.shade_low && c < self.shade_high {
-                            self.put(canvas, xx, yy, c + 1);
+                        if let Some(c) = self.shade_step(canvas.get(xx, yy)) {
+                            self.put(canvas, xx, yy, c);
                         }
                     }
                 }
@@ -803,4 +829,47 @@ fn lerp_rgb(a: Rgb, b: Rgb, w: u32, of: u32) -> Rgb {
         ((x * (of - w) + y * w + of / 2) / of) << s
     };
     g(16) | g(8) | g(0)
+}
+
+/// How far a color may be from a Shade range's path and still be on it
+/// (the squared distance in the RGB cube).
+const SHADE_NEAR: f32 = 24.0 * 24.0;
+
+/// RGB Shade: color `c` moved `by` palette steps along the path through
+/// `ramp`'s colors, if it is near the path and not already at the end
+/// it moves toward.
+pub fn shade_rgb(ramp: &[Rgb], c: Pixel, by: f32) -> Option<Pixel> {
+    let ch = |v: u32| [(v >> 16 & 255) as f32, (v >> 8 & 255) as f32, (v & 255) as f32];
+    let p = ch(c);
+    let pts: Vec<[f32; 3]> = ramp.iter().map(|&v| ch(v)).collect();
+    if pts.len() < 2 {
+        return None;
+    }
+    // The nearest point of the path: segment j, fraction t.
+    let mut best = (f32::MAX, 0.0f32);
+    for j in 0..pts.len() - 1 {
+        let (a, b) = (pts[j], pts[j + 1]);
+        let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+        let t = if len2 > 0.0 {
+            (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1] + (p[2] - a[2]) * ab[2]) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let q = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+        let d = (0..3).map(|i| (p[i] - q[i]) * (p[i] - q[i])).sum::<f32>();
+        if d < best.0 {
+            best = (d, j as f32 + t);
+        }
+    }
+    let top = (pts.len() - 1) as f32;
+    let (d, s) = best;
+    if d > SHADE_NEAR || (by > 0.0 && s >= top - 1e-3) || (by < 0.0 && s <= 1e-3) {
+        return None;
+    }
+    let s = (s + by).clamp(0.0, top);
+    let j = (s.floor() as usize).min(pts.len() - 2);
+    let t = s - j as f32;
+    let v = |i: usize| (pts[j][i] + (pts[j + 1][i] - pts[j][i]) * t).round().clamp(0.0, 255.0) as u32;
+    Some(v(0) << 16 | v(1) << 8 | v(2))
 }

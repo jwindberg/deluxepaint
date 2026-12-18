@@ -2,6 +2,9 @@
 //! requester, the Make Stencil requester and messages. The palette tool
 //! is the Color Mixer (`mixer.rs`).
 
+use dpaint_engine::Bitmap;
+use dpaint_engine::palette::Rgb;
+use dpaint_engine::rgbsel::{MAX_TOLERANCE, RgbStencil, STENCIL_TOLERANCE, StencilOp};
 use dpaint_engine::Rect;
 use dpaint_engine::cycle::MAX_CYCLES;
 use dpaint_engine::filltype::{Dither, FillStyle, FillType, Gradient};
@@ -40,6 +43,9 @@ pub struct FillReq {
     fill: FillType,
     range: usize,
     drag: bool,
+    /// An RGB picture's flood fill tolerance, and its slider held.
+    tol: u8,
+    tol_drag: bool,
 }
 
 impl FillReq {
@@ -76,7 +82,49 @@ pub struct StencilReq {
     x: i32,
     y: i32,
     locked: [bool; 256],
+    /// In an RGB picture: DeluxePaint V's 24-bit requester instead.
+    rgb: Option<Box<RgbStencilReq>>,
 }
+
+/// The RGB Make Stencil requester: colors clicked in the picture.
+pub struct RgbStencilReq {
+    st: RgbStencil,
+    /// Fine Tune: a click takes in only the color clicked.
+    fine: bool,
+    /// Show: the stencil so far over the picture.
+    show: bool,
+    /// The last color clicked, and whether it locked.
+    last: Option<(Rgb, bool)>,
+    tol_drag: bool,
+    preview: Option<Bitmap>,
+}
+
+impl StencilReq {
+    /// The stencil so far, while Show is on.
+    pub fn preview(&self) -> Option<&Bitmap> {
+        self.rgb.as_ref().filter(|r| r.show).and_then(|r| r.preview.as_ref())
+    }
+}
+
+impl RgbStencilReq {
+    fn update(&mut self, canvas: &Bitmap) {
+        self.preview = self.show.then(|| self.st.mask(canvas));
+    }
+}
+
+// The RGB Make Stencil requester's layout.
+const RST_W: i32 = 420;
+const RST_H: i32 = 250;
+const RST_SWATCH: Rect = Rect { x: 18, y: 96, w: 44, h: 30 };
+const RST_TOL: Rect = Rect { x: 110, y: 150, w: 220, h: 14 };
+const RST_FINE: Rect = Rect { x: 18, y: 180, w: 96, h: 24 };
+const RST_SHOW: Rect = Rect { x: 120, y: 180, w: 96, h: 24 };
+const RST_BUTTONS: [(&str, Rect); 4] = [
+    ("Clear", Rect { x: 18, y: RST_H - 38, w: 70, h: 24 }),
+    ("Invert", Rect { x: 94, y: RST_H - 38, w: 70, h: 24 }),
+    ("Cancel", Rect { x: RST_W - 184, y: RST_H - 38, w: 80, h: 24 }),
+    ("Make", Rect { x: RST_W - 96, y: RST_H - 38, w: 80, h: 24 }),
+];
 
 fn st_w(n: usize) -> i32 {
     let (cols, _, w, _) = swatch_grid(n);
@@ -130,6 +178,8 @@ const FILL_RANDOM: Rect = Rect {
     w: 200,
     h: 14,
 };
+/// An RGB picture's tolerance slider, under Load Pattern.
+const FILL_TOL: Rect = Rect { x: 458, y: 274, w: 100, h: 14 };
 const FILL_CANCEL: Rect = Rect {
     x: FILL_W - 184,
     y: FILL_H - 38,
@@ -236,15 +286,36 @@ impl Requester {
             fill: dp.fill_type,
             range: dp.cur_range,
             drag: false,
+            tol: dp.fill_tol,
+            tol_drag: false,
         })
     }
 
     pub fn make_stencil(dp: &Dp) -> Requester {
+        if dp.rgb {
+            // Beside the picture where there is room, else in the painting
+            // area's lower right: the picture must stay free for clicking.
+            let mb = dp.main_box();
+            let (x, y) = rgb_stencil_place(mb, dp.pic_screen_rect());
+            let st = dp.stencil_rgb.clone().unwrap_or(RgbStencil {
+                tolerance: STENCIL_TOLERANCE,
+                ..Default::default()
+            });
+            let mut r = RgbStencilReq { st, fine: false, show: false, last: None, tol_drag: false, preview: None };
+            r.update(&dp.canvas);
+            return Requester::Stencil(StencilReq {
+                x,
+                y,
+                locked: [false; 256],
+                rgb: Some(Box::new(r)),
+            });
+        }
         let (x, y) = centered(dp, st_w(dp.n_colors), stencil_h(dp.n_colors));
         Requester::Stencil(StencilReq {
             x,
             y,
             locked: dp.stencil_colors.as_deref().copied().unwrap_or([false; 256]),
+            rgb: None,
         })
     }
 
@@ -336,13 +407,16 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
 }
 
 /// The mouse while a requester is open.
-pub fn mouse(dp: &mut Dp, why: Why, _but: u8, x: i32, y: i32) {
+pub fn mouse(dp: &mut Dp, why: Why, but: u8, x: i32, y: i32) {
     let Some(req) = dp.requester.take() else {
         return;
     };
     let mut req = req;
     let mut keep = true;
     match &mut req {
+        Requester::Stencil(q) if q.rgb.is_some() => {
+            keep = rgb_stencil_mouse(dp, q, why, but, x, y);
+        }
         Requester::Stencil(q) => {
             let (lx, ly) = (x - q.x, y - q.y);
             if why == Why::Up {
@@ -411,13 +485,24 @@ pub fn mouse(dp: &mut Dp, why: Why, _but: u8, x: i32, y: i32) {
                 FILL_RANDOM.h + 8,
             )
             .contains(lx, ly);
+            let on_tol = Rect::new(FILL_TOL.x - 6, FILL_TOL.y - 4, FILL_TOL.w + 12, FILL_TOL.h + 8).contains(lx, ly);
+            let set_tol = |f: &mut FillReq, lx: i32| {
+                let v = ((lx - FILL_TOL.x) * MAX_TOLERANCE as i32 + FILL_TOL.w / 2) / FILL_TOL.w;
+                f.tol = v.clamp(0, MAX_TOLERANCE as i32) as u8;
+            };
             match why {
                 Why::Down if on_random && f.fill.dither == Dither::Random => {
                     f.drag = true;
                     set_random(f, lx);
                 }
+                Why::Down if on_tol && dp.rgb => {
+                    f.tol_drag = true;
+                    set_tol(f, lx);
+                }
                 Why::Moved | Why::Looped if f.drag => set_random(f, lx),
+                Why::Moved | Why::Looped if f.tol_drag => set_tol(f, lx),
                 Why::Up if f.drag => f.drag = false,
+                Why::Up if f.tol_drag => f.tol_drag = false,
                 Why::Up => {
                     if let Some(i) = (0..4).find(|&i| fill_style_rect(i).contains(lx, ly)) {
                         f.fill.style = FILL_STYLES[i].1;
@@ -500,8 +585,12 @@ pub fn key(dp: &mut Dp, k: &Key) {
         Requester::Stencil(q) => match k {
             Key::Return => {
                 let l = q.locked;
+                let rgb = q.rgb.take();
                 dp.requester = None;
-                dp.make_stencil(l);
+                match rgb {
+                    Some(r) => dp.make_stencil_rgb(r.st),
+                    None => dp.make_stencil(l),
+                }
             }
             Key::Esc => dp.requester = None,
             _ => {}
@@ -569,6 +658,7 @@ pub fn apply_open_fill(dp: &mut Dp) {
 
 fn apply_fill(dp: &mut Dp, f: &FillReq) {
     dp.fill_type = f.fill;
+    dp.fill_tol = f.tol;
     dp.set_cur_range(f.range);
 }
 
@@ -643,6 +733,13 @@ fn draw_fill(s: &mut Screen, dp: &Dp, f: &FillReq) {
         _ => "",
     };
     s.text(hint, r.x + 18, r.y + 306, DISABLED);
+    if dp.rgb {
+        // How alike colors must be for flood fill and the magic wand.
+        let tr = at(FILL_TOL);
+        s.text("Tolerance", tr.x, tr.y - 8, TEXT);
+        hslider(s, tr, f.tol as i32, MAX_TOLERANCE as i32);
+        s.text(&f.tol.to_string(), tr.right() + 10, tr.y + 11, TEXT);
+    }
     // The pattern: a sample of it tiled, and From Brush.
     s.text("Pattern", r.x + FILL_PAT.x, r.y + 60, TEXT);
     let pr = at(FILL_PAT);
@@ -683,7 +780,153 @@ fn draw_fill(s: &mut Screen, dp: &Dp, f: &FillReq) {
     button(s, "OK", at(FILL_OK), false, true);
 }
 
+/// Where the RGB Make Stencil requester goes: right of, below, left of
+/// or above the picture `pic` (on screen), kept in the painting area
+/// `mb`, wherever it covers the least of the picture; the area's lower
+/// right without one.
+fn rgb_stencil_place(mb: Rect, pic: Option<Rect>) -> (i32, i32) {
+    const GAP: i32 = 16;
+    let fit = |x: i32, y: i32| {
+        (
+            x.clamp(mb.x + GAP, (mb.right() - RST_W - GAP).max(mb.x)),
+            y.clamp(mb.y + GAP, (mb.bottom() - RST_H - GAP).max(mb.y)),
+        )
+    };
+    let corner = fit(mb.right(), mb.bottom());
+    let Some(p) = pic else { return corner };
+    let (mid_x, mid_y) = (p.x + (p.w - RST_W) / 2, p.y + (p.h - RST_H) / 2);
+    let tries = [
+        fit(p.right() + GAP, mid_y),
+        fit(mid_x, p.bottom() + GAP),
+        fit(p.x - GAP - RST_W, mid_y),
+        fit(mid_x, p.y - GAP - RST_H),
+        corner,
+    ];
+    let covered = |&(x, y): &(i32, i32)| {
+        Rect::new(x, y, RST_W, RST_H).intersect(&p).map_or(0, |r| r.w as i64 * r.h as i64)
+    };
+    // The first of the least covering, in that order.
+    let least = tries.iter().map(covered).min().unwrap_or(0);
+    tries.into_iter().find(|t| covered(t) == least).unwrap_or(corner)
+}
+
+/// The mouse in the RGB Make Stencil requester (DeluxePaint V's 24-bit
+/// one): a click in the picture locks its color (the right button
+/// unlocks it), with the similar ones unless Fine Tune is on. Whether the
+/// requester stays open.
+fn rgb_stencil_mouse(dp: &mut Dp, q: &mut StencilReq, why: Why, but: u8, x: i32, y: i32) -> bool {
+    let Some(r) = q.rgb.as_mut() else { return false };
+    let (lx, ly) = (x - q.x, y - q.y);
+    let inside = Rect::new(0, 0, RST_W, RST_H).contains(lx, ly);
+    let set_tol = |r: &mut RgbStencilReq, lx: i32| {
+        let v = ((lx - RST_TOL.x) * MAX_TOLERANCE as i32 + RST_TOL.w / 2) / RST_TOL.w;
+        r.st.tolerance = v.clamp(0, MAX_TOLERANCE as i32) as u8;
+    };
+    let on_tol = Rect::new(RST_TOL.x - 6, RST_TOL.y - 4, RST_TOL.w + 12, RST_TOL.h + 8).contains(lx, ly);
+    match why {
+        Why::Down if !inside => {
+            if let Some(pane) = dp.pane_at(x, y) {
+                let (cx, cy) = dp.to_canvas(pane, x, y);
+                if dp.canvas.in_bounds(cx, cy) {
+                    let color = dp.canvas.get(cx, cy) & 0xffffff;
+                    let lock = but != 2;
+                    r.st.ops.push(StencilOp { color, lock, exact: r.fine });
+                    r.last = Some((color, lock));
+                    r.update(&dp.canvas);
+                }
+            }
+        }
+        Why::Down if on_tol => {
+            r.tol_drag = true;
+            set_tol(r, lx);
+        }
+        Why::Moved | Why::Looped if r.tol_drag => set_tol(r, lx),
+        Why::Up if r.tol_drag => {
+            r.tol_drag = false;
+            r.update(&dp.canvas);
+        }
+        Why::Up if inside => {
+            if RST_FINE.contains(lx, ly) {
+                r.fine = !r.fine;
+            } else if RST_SHOW.contains(lx, ly) {
+                r.show = !r.show;
+                r.update(&dp.canvas);
+            }
+            for (k, (_, b)) in RST_BUTTONS.iter().enumerate() {
+                if b.contains(lx, ly) {
+                    match k {
+                        0 => {
+                            r.st.ops.clear();
+                            r.st.invert = false;
+                            r.last = None;
+                            r.update(&dp.canvas);
+                        }
+                        1 => {
+                            r.st.invert = !r.st.invert;
+                            r.update(&dp.canvas);
+                        }
+                        2 => return false,
+                        _ => {
+                            let st = std::mem::take(&mut r.st);
+                            dp.make_stencil_rgb(st);
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    true
+}
+
+fn draw_rgb_stencil(s: &mut Screen, q: &StencilReq, r: &RgbStencilReq) {
+    let w = Rect::new(q.x, q.y, RST_W, RST_H);
+    window(s, w, "Make Stencil");
+    let at = |b: Rect| Rect::new(w.x + b.x, w.y + b.y, b.w, b.h);
+    s.text("Click colors in the picture to protect them.", w.x + 18, w.y + 52, TEXT);
+    s.text("The right button unprotects a color.", w.x + 18, w.y + 70, DISABLED);
+    // The last color clicked, bracketed when it locked.
+    let sw = at(RST_SWATCH);
+    match r.last {
+        Some((c, lock)) => {
+            s.picture(Rect::new(sw.x + 1, sw.y + 1, sw.w - 2, sw.h - 2), vec![c; ((sw.w - 2) * (sw.h - 2)) as usize]);
+            s.frame(sw, BORDER);
+            if lock {
+                s.frame(Rect::new(sw.x - 3, sw.y - 3, sw.w + 6, sw.h + 6), STENCIL);
+                s.frame(Rect::new(sw.x - 2, sw.y - 2, sw.w + 4, sw.h + 4), STENCIL);
+            }
+            let what = if lock { "locked" } else { "unlocked" };
+            let hex = format!("#{c:06x} {what}");
+            s.text(&hex, sw.right() + 14, sw.y + 19, TEXT);
+        }
+        None => {
+            s.frame(sw, BORDER);
+            s.text("No colors yet", sw.right() + 14, sw.y + 19, DISABLED);
+        }
+    }
+    let n = r.st.ops.len();
+    if n > 0 {
+        let clicks = if n == 1 { "1 click".to_string() } else { format!("{n} clicks") };
+        s.text(&clicks, w.x + RST_W - 18 - crate::text::width(&clicks), sw.y + 19, DISABLED);
+    }
+    let tr = at(RST_TOL);
+    s.text("Tolerance", w.x + 18, tr.y + 11, TEXT);
+    hslider(s, tr, r.st.tolerance as i32, MAX_TOLERANCE as i32);
+    s.text(&r.st.tolerance.to_string(), tr.right() + 12, tr.y + 11, TEXT);
+    button(s, "Fine Tune", at(RST_FINE), r.fine, false);
+    button(s, "Show", at(RST_SHOW), r.show, false);
+    for (k, (label, b)) in RST_BUTTONS.iter().enumerate() {
+        let on = k == 1 && r.st.invert;
+        button(s, label, at(*b), on, k == 3);
+    }
+}
+
 fn draw_stencil(s: &mut Screen, dp: &Dp, q: &StencilReq) {
+    if let Some(r) = &q.rgb {
+        draw_rgb_stencil(s, q, r);
+        return;
+    }
     let n = dp.n_colors;
     let r = Rect::new(q.x, q.y, st_w(n), stencil_h(n));
     window(s, r, "Make Stencil");

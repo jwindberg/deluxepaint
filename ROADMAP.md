@@ -16,7 +16,7 @@ the interface of a modern desktop paint program.
 | 6 | Modern essentials and more formats | Done |
 | 7 | Fonts | Done |
 | 8 | Pattern and texture fills | Done |
-| 9 | RGB (true-colour) pictures | In progress: stages 1 and 2 done |
+| 9 | RGB (true-colour) pictures | Built; in testing |
 | 10 | Macros | Planned |
 
 ### 1. Painting core: done
@@ -171,7 +171,7 @@ file formats.
   (`assets/patterns`, `assets/textures`, the user's choice), and
   Fill Type ▸ Load Pattern… and Texture ▸ Load… start there.
 
-### 9. RGB (true-colour) pictures: in progress
+### 9. RGB (true-colour) pictures: built, in testing
 
 Moved ahead of macros by the user (2026-12-18), as worth more to a
 modern paint program.
@@ -244,6 +244,33 @@ Stage 2 done (2026-12-18):
 - Checked with RGB pixels: brush flips, rotations, stretching,
   perspective, AnimBrush pickup, textures, media, Process, Anti-alias.
 - The clipboard and printing want a look on Mac and Windows.
+
+Stage 3 done (2026-12-18); a long testing phase follows (the user):
+
+- Shade in an RGB picture (`PaintState::set_shade_ramp`,
+  `paint::shade_rgb`): the range's colours make a path through the colour
+  cube; a colour within 24 of it moves a quarter of a palette step along
+  it per dab (left button up, right down), so strokes build up
+  smoothly. Colours far from the path are left alone, as colours
+  outside the range are in an indexed picture.
+- Cycle mode in an RGB picture: each dab steps the colour an eighth of a
+  palette step along the range's gradient, wrapping at the end; it runs
+  whatever the starting colour.
+- Make Stencil in an RGB picture is DeluxePaint V's 24-bit requester
+  (`rgbsel.rs`): click colours in the picture (right button unlocks),
+  Tolerance 0 to 48 (starts at 4), Fine Tune for one exact colour, Show
+  to preview, Clear, Invert. It opens beside the picture, wherever it
+  covers least of it. Remake, Reverse and brush pickup use the
+  clicks; changing mode drops a stencil by colour.
+- Fill Type ▸ Tolerance (RGB pictures only, 0 to 48, starts at 0): how
+  alike colours must be for flood fill and the magic wand.
+- Still greyed in RGB (`dp::rgb_unready`), now with a reason when a
+  shortcut asks (Tab for cycling): colour cycling, frame palettes and
+  Remap, which only mean something for palette numbers.
+- Things to judge in testing: whether a quarter step suits Shade,
+  whether the eighth step suits Cycle, the tolerance scale (one step is
+  17 of 255 summed over red, green and blue, as DeluxePaint V's 16 levels
+  a gun).
 
 ### 10. Macros: planned
 

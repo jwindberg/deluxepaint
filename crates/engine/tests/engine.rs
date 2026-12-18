@@ -1289,3 +1289,44 @@ mod rgb {
         }
     }
 }
+
+mod rgb_stage3 {
+    use dpaint_engine::Bitmap;
+    use dpaint_engine::paint::shade_rgb;
+    use dpaint_engine::rgbsel::{RgbStencil, StencilOp, similar};
+
+    #[test]
+    fn tolerance_counts_levels_of_17() {
+        assert!(similar(0x102030, 0x102030, 0));
+        assert!(!similar(0x102030, 0x102031, 0));
+        assert!(similar(0x000000, 0x110000, 1));
+        assert!(!similar(0x000000, 0x110100, 1));
+        assert!(similar(0x000000, 0xffffff, 48));
+    }
+
+    #[test]
+    fn later_clicks_win_and_fine_tune_is_exact() {
+        let lock = |color, exact| StencilOp { color, lock: true, exact };
+        let unlock = |color, exact| StencilOp { color, lock: false, exact };
+        let s = RgbStencil { ops: vec![lock(0x808080, false), unlock(0x828282, true)], tolerance: 4, invert: false };
+        assert!(s.locks(0x808080));
+        assert!(s.locks(0x909090));
+        assert!(!s.locks(0x828282));
+        assert!(!s.locks(0xffffff));
+        let bm = Bitmap { w: 3, h: 1, pixels: vec![0x808080, 0x828282, 0] };
+        assert_eq!(s.mask(&bm).pixels, vec![1, 0, 0]);
+        let inv = RgbStencil { invert: true, ..s };
+        assert_eq!(inv.mask(&bm).pixels, vec![0, 1, 1]);
+    }
+
+    #[test]
+    fn rgb_shade_moves_along_the_range() {
+        let ramp = [0x000000, 0x808080, 0xffffff];
+        // A quarter step up from black: a quarter of the way to grey.
+        assert_eq!(shade_rgb(&ramp, 0x000000, 0.25), Some(0x202020));
+        assert_eq!(shade_rgb(&ramp, 0x808080, -0.25), Some(0x606060));
+        // At the top end, or far from the path: unchanged.
+        assert_eq!(shade_rgb(&ramp, 0xffffff, 0.25), None);
+        assert_eq!(shade_rgb(&ramp, 0xff0000, 0.25), None);
+    }
+}

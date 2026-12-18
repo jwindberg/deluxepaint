@@ -53,6 +53,14 @@ impl Dp {
     fn set_rgb(&mut self, rgb: bool) {
         self.rgb = rgb;
         self.ps.rgb = rgb;
+        // A stencil by color meant the old pixels' colors.
+        if self.stencil_colors.is_some() || self.stencil_rgb.is_some() {
+            self.stencil = None;
+            self.stencil_colors = None;
+            self.stencil_rgb = None;
+            self.stencil_on = false;
+            self.stencil_show = false;
+        }
         self.history_clear();
         self.undo = self.canvas.clone();
         self.set_cyc_paint();

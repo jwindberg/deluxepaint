@@ -176,6 +176,7 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             Some("fkey") => dp.key(Key::F(n(1) as u8)),
             Some("return") => dp.key(Key::Return),
             Some("esc") => dp.key(Key::Esc),
+            Some("tab") => dp.key(Key::Tab),
             // Carries out a save the loss warning let go (no dialogs).
             Some("savepending") => {
                 let reqs = std::mem::take(&mut dp.requests);
@@ -252,6 +253,7 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             Some("movetrails") => dp.run_move(crate::movereq::Paint::Trails),
             Some("fg") => dp.ps.fg = dp.slot_pixel(n(1) as usize),
             // `gradient` with no dither: a vertical gradient fill in bands.
+            Some("tolerance") => dp.fill_tol = n(1).clamp(0, 48) as u8,
             Some("gradient") => {
                 use dpaint_engine::filltype::{Dither, FillStyle, Gradient};
                 dp.fill_type.style = FillStyle::Range(Gradient::Vertical);

@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use dpaint_engine::rgbsel::RgbStencil;
 use dpaint_engine::brush::{
     Brush, DOT_B, ROUND_B, SQUARE_B, USER_BRUSH, dot_b, pen_size, pen_type, round_b,
 };
@@ -180,6 +181,9 @@ pub struct Dp {
     /// An RGB (true-color) picture: pixels are 0xRRGGBB, and the palette
     /// is only the colors to pick from.
     pub rgb: bool,
+    /// Flood fill's and the magic wand's tolerance in an RGB picture
+    /// (Fill Type ▸ Tolerance, 0 to `rgbsel::MAX_TOLERANCE`).
+    pub fill_tol: u8,
     pub canvas: Bitmap,
     pub undo: Bitmap,
     /// Animation: the frames, playing, the LightTable and the AnimBrush.
@@ -343,6 +347,8 @@ pub struct Dp {
     pub stencil_on: bool,
     /// The colors the stencil was made from (Make), for Remake.
     pub stencil_colors: Option<Box<[bool; 256]>>,
+    /// An RGB picture's: the colors clicked, with the tolerance.
+    pub stencil_rgb: Option<RgbStencil>,
     /// Painting edits the stencil instead of the picture.
     pub stencil_painting: bool,
     pub stencil_show: bool,
@@ -463,6 +469,7 @@ impl Dp {
             fmt,
             n_colors: n,
             rgb: false,
+            fill_tol: 0,
             canvas: Bitmap::new(w, h, 0),
             undo: Bitmap::new(w, h, 0),
             undo_extra: None,
@@ -581,6 +588,7 @@ impl Dp {
             stencil: None,
             stencil_on: false,
             stencil_colors: None,
+            stencil_rgb: None,
             stencil_painting: false,
             stencil_show: false,
             fixed_bg: None,
@@ -932,6 +940,12 @@ impl Dp {
         }
     }
 
+    /// The tolerance flood fill and the magic wand use: in an RGB picture
+    /// with one set.
+    pub fn fill_tolerance(&self) -> Option<u8> {
+        (self.rgb && self.fill_tol > 0).then_some(self.fill_tol)
+    }
+
     /// What XOR feedback complements: every plane, or all 24 bits of an
     /// RGB picture.
     pub fn xor_n(&self) -> usize {
@@ -988,7 +1002,9 @@ impl Dp {
             self.ps.shade_low = 0;
             self.ps.shade_high = (self.n_colors - 1) as Pixel;
         }
-        self.cyc_range = r.contains(self.ps.fg).then_some((r.low as Pixel, r.high as Pixel));
+        // In an RGB picture Cycle runs along the range whatever the color.
+        let on = if self.rgb { r.is_set() } else { r.contains(self.ps.fg) };
+        self.cyc_range = on.then_some((r.low as Pixel, r.high as Pixel));
     }
 
     /// Steps the foreground color through its cycle range in Cycle mode
@@ -996,6 +1012,20 @@ impl Dp {
     fn cyc_paint_step(&mut self) {
         if self.cyc_paint && !self.ps.erasing
             && let Some((lo, hi)) = self.cyc_range {
+                if self.rgb {
+                    // Eight steps between two of the range's colors: from
+                    // the nearest to the color now, on to the next.
+                    let (lo, hi) = (lo as usize, hi as usize);
+                    let ramp = self.ramp_steps(lo, hi, (hi - lo) * CYCLE_STEPS + 1);
+                    let fg = self.ps.fg;
+                    let dist = |c: Pixel| {
+                        let d = |s: u32| ((c >> s & 255) as i32 - (fg >> s & 255) as i32).pow(2);
+                        d(16) + d(8) + d(0)
+                    };
+                    let at = (0..ramp.len()).rev().min_by_key(|&i| dist(ramp[i])).unwrap_or(0);
+                    self.ps.fg = ramp[(at + 1) % ramp.len()];
+                    return;
+                }
                 let mut n = self.ps.fg + 1;
                 if n > hi {
                     n = lo;
@@ -1066,7 +1096,8 @@ impl Dp {
             self.process_on,
             self.process,
         );
-        let (translucent, colors_made) = (self.translucent_on, self.stencil_colors.is_some());
+        let (translucent, colors_made) =
+            (self.translucent_on, self.stencil_colors.is_some() || self.stencil_rgb.is_some());
         let persp_on = self.persp_on;
         let (mag_on, pixel_grid) = (self.mag_on, self.pixel_grid);
         let anim_panel = self.anim.panel;
@@ -1605,6 +1636,13 @@ impl Dp {
         self.sync_fx();
         let cols = self.colors;
         self.ps.set_palette(&cols[..self.n_colors]);
+        // An RGB picture shades along the range's colors.
+        let ramp = self.rgb.then(|| {
+            let (a, b) = (self.ps.shade_low as usize, self.ps.shade_high as usize);
+            let (lo, hi) = (a.min(b).min(MAX_COLORS - 1), a.max(b).min(MAX_COLORS - 1));
+            cols[lo..=hi].to_vec()
+        });
+        self.ps.set_shade_ramp(ramp);
         if self.ps.mode == PaintMode::Rubthru && self.ps.rub.is_none() {
             // Rubthru shows the spare page where it lines up with the
             // picture.
@@ -1663,6 +1701,7 @@ impl Dp {
             fill: None,
             spacing: self.spacing(),
             seed: self.rng | 1,
+            tolerance: self.fill_tolerance(),
         };
         draw::apply(mask, &mut ps, &c, op, p);
         self.stencil = Some(arc);
@@ -1698,6 +1737,7 @@ impl Dp {
             fill: Some(&self.fill_source(pattern.as_ref().unwrap_or(&brush), None)),
             spacing: self.spacing(),
             seed: self.rng | 1,
+            tolerance: self.fill_tolerance(),
         };
         self.ps.painting = true;
         if self.fill_type.needs_direction()
@@ -1743,15 +1783,19 @@ impl Dp {
 
     /// `gradient_ramp` for the slots a..=b.
     pub fn ramp_between(&self, a: usize, b: usize) -> Vec<Pixel> {
+        self.ramp_steps(a, b, 256)
+    }
+
+    /// The colors of slots a..=b blended in `steps` steps, first to last.
+    fn ramp_steps(&self, a: usize, b: usize, steps: usize) -> Vec<Pixel> {
         let (lo, hi) = (a.min(b).min(MAX_COLORS - 1), a.max(b).min(MAX_COLORS - 1));
         let cols = &self.colors[lo..=hi];
-        if cols.len() == 1 {
+        if cols.len() == 1 || steps < 2 {
             return vec![cols[0]];
         }
-        const STEPS: usize = 256;
-        (0..STEPS)
+        (0..steps)
             .map(|i| {
-                let t = i as f32 / (STEPS - 1) as f32 * (cols.len() - 1) as f32;
+                let t = i as f32 / (steps - 1) as f32 * (cols.len() - 1) as f32;
                 let j = (t.floor() as usize).min(cols.len() - 2);
                 let f = t - j as f32;
                 let mix = |s: u32| {
@@ -2004,19 +2048,46 @@ impl Dp {
         }
         self.stencil = Some(Arc::new(mask));
         self.stencil_colors = Some(Box::new(locked));
+        self.stencil_rgb = None;
+        self.stencil_on = true;
+        self.stencil_painting = false;
+    }
+
+    /// An RGB picture's stencil of every pixel in the locked colors
+    /// (Make, DeluxePaint V's 24-bit requester).
+    pub fn make_stencil_rgb(&mut self, st: RgbStencil) {
+        self.stencil = Some(Arc::new(st.mask(&self.canvas)));
+        self.stencil_rgb = Some(st);
+        self.stencil_colors = None;
         self.stencil_on = true;
         self.stencil_painting = false;
     }
 
     /// Makes the stencil again from its colors, taking in new paint.
     pub fn remake_stencil(&mut self) {
-        if let Some(c) = self.stencil_colors.as_deref().copied() {
+        if let Some(st) = self.stencil_rgb.clone() {
+            self.make_stencil_rgb(st);
+        } else if let Some(c) = self.stencil_colors.as_deref().copied() {
             self.make_stencil(c);
         }
     }
 
+    /// The stencil the picture shows: the Make Stencil requester's
+    /// preview while Show is on there, else the stencil when shown.
+    pub fn shown_stencil(&self) -> Option<&Bitmap> {
+        if let Some(Requester::Stencil(q)) = &self.requester
+            && let Some(p) = q.preview()
+        {
+            return Some(p);
+        }
+        self.stencil.as_deref().filter(|_| self.stencil_visible())
+    }
+
     fn reverse_stencil(&mut self) {
-        if let Some(c) = self.stencil_colors.as_deref().copied() {
+        if let Some(mut st) = self.stencil_rgb.clone() {
+            st.invert = !st.invert;
+            self.make_stencil_rgb(st);
+        } else if let Some(c) = self.stencil_colors.as_deref().copied() {
             self.make_stencil(c.map(|b| !b));
         } else if let Some(s) = self.stencil.as_mut() {
             for p in Arc::make_mut(s).pixels.iter_mut() {
@@ -2032,6 +2103,7 @@ impl Dp {
         if self.stencil_painting {
             // A painted stencil is by area, not color.
             self.stencil_colors = None;
+            self.stencil_rgb = None;
             let (w, h) = (self.canvas.w, self.canvas.h);
             if self.stencil.as_ref().is_none_or(|s| s.w != w || s.h != h) {
                 self.stencil = Some(Arc::new(Bitmap::new(w, h, 0)));
@@ -2052,6 +2124,7 @@ impl Dp {
         }
         self.stencil = Some(Arc::new(mask));
         self.stencil_colors = None;
+        self.stencil_rgb = None;
         self.stencil_on = true;
     }
 
@@ -2059,8 +2132,9 @@ impl Dp {
     /// colors the stencil locked, and pixels of the fixed background.
     fn mask_picked_brush(&self, b: &mut Brush, origin: (i32, i32)) {
         let locked = self.stencil_colors.as_deref().filter(|_| self.stencil_on);
+        let locked_rgb = self.stencil_rgb.as_ref().filter(|_| self.stencil_on);
         let fixed = self.fixed_bg.as_ref();
-        if locked.is_none() && fixed.is_none() {
+        if locked.is_none() && locked_rgb.is_none() && fixed.is_none() {
             return;
         }
         let xpc = b.xpcolor;
@@ -2069,6 +2143,7 @@ impl Dp {
                 let c = b.pict.get(x, y);
                 let (px, py) = (origin.0 + x, origin.1 + y);
                 let gone = locked.is_some_and(|l| l.get(c as usize).copied().unwrap_or(false))
+                    || locked_rgb.is_some_and(|l| l.locks(c & 0xffffff))
                     || fixed.is_some_and(|f| f.in_bounds(px, py) && f.get(px, py) == c);
                 if gone {
                     b.pict.set(x, y, xpc);
@@ -2251,6 +2326,7 @@ impl Dp {
             fill: None,
             spacing: self.spacing(),
             seed: self.rng | 1,
+            tolerance: self.fill_tolerance(),
         };
         let mut ps = self.ps.clone();
         ps.painting = false;
@@ -2816,10 +2892,18 @@ impl Dp {
         }
         let (seed, bg) = (self.canvas.get(x, y), self.ps.bg);
         let bounds = self.canvas.bounds();
-        let spans = if self.was_ctrl || seed == bg {
+        // In an RGB picture, colors within the tolerance count as one.
+        let tol = self.fill_tolerance();
+        let same = |a: Pixel, b: Pixel| match tol {
+            Some(t) => dpaint_engine::rgbsel::similar(a & 0xffffff, b & 0xffffff, t),
+            None => a == b,
+        };
+        let spans = if (self.was_ctrl || same(seed, bg)) && tol.is_none() {
             dpaint_engine::fill::flood_spans(&self.canvas, &bounds, x, y)
+        } else if self.was_ctrl || same(seed, bg) {
+            dpaint_engine::fill::region_spans(&self.canvas, &bounds, x, y, |c| same(c, seed))
         } else {
-            dpaint_engine::fill::region_spans(&self.canvas, &bounds, x, y, |c| c != bg)
+            dpaint_engine::fill::region_spans(&self.canvas, &bounds, x, y, |c| !same(c, bg))
         };
         self.pick_up_spans(&spans);
     }
@@ -3695,7 +3779,7 @@ impl Dp {
                 '<' => self.mw_zoom(-1),
                 _ => {}
             },
-            Key::Tab => self.tog_col_cyc(),
+            Key::Tab => self.command(Cmd::Cycle),
             Key::F(n) if (1..=8).contains(&n) => self.set_mode_menu(n as usize - 1),
             Key::F(9) => self.tog_title(),
             Key::F(10) => self.tog_both(),
@@ -3741,6 +3825,13 @@ impl Dp {
 
     pub fn command(&mut self, c: Cmd) {
         if self.rgb && rgb_unready(c) {
+            // Only a shortcut gets here: the menu greys these out.
+            let why = match c {
+                Cmd::Cycle => "Color cycling turns the palette, which an RGB picture doesn't use.",
+                Cmd::Remap => "Remap moves pixels between palette colors, which an RGB picture doesn't use.",
+                _ => "Frame palettes are for indexed animations.",
+            };
+            self.message(why, "Choose Picture > Mode > Indexed to make it indexed.");
             return;
         }
         match c {
@@ -3781,6 +3872,7 @@ impl Dp {
             Cmd::StencilFree => {
                 self.stencil = None;
                 self.stencil_colors = None;
+                self.stencil_rgb = None;
                 self.stencil_on = false;
                 self.stencil_painting = false;
                 self.stencil_show = false;
@@ -4218,15 +4310,16 @@ impl Dp {
     }
 }
 
-/// What has no meaning yet in an RGB picture: the commands and paint
-/// modes that work on palette indexes.
+/// Cycle paint mode's steps between two of a range's colors, in an RGB
+/// picture.
+const CYCLE_STEPS: usize = 8;
+
+/// What has no meaning in an RGB picture: the commands that work on
+/// palette indexes.
 pub fn rgb_unready(c: Cmd) -> bool {
     matches!(
         c,
-        Cmd::Mode(4 | 6)
-            | Cmd::Cycle
-            | Cmd::StencilMake
-            | Cmd::StencilRemake
+        Cmd::Cycle
             | Cmd::FramePalette
             | Cmd::FramePaletteInfo
             | Cmd::Remap

@@ -21,6 +21,7 @@ pub mod movement;
 pub mod perspective;
 pub mod quantize;
 pub mod resize;
+pub mod rgbsel;
 pub mod symmetry;
 
 #[rustfmt::skip]
