@@ -16,6 +16,10 @@ pub struct Anim {
     pub first: Ilbm,
     pub frames: Vec<Bitmap>,
     pub jiffies: Vec<u32>,
+    /// Each frame's palette where the file changes it (a CMAP in the
+    /// frame, DeluxePaint V's multiple-palette animations); None keeps
+    /// the frame before's. The first frame's is `first.colors`.
+    pub cmaps: Vec<Option<Vec<crate::palette::Rgb>>>,
 }
 
 fn be32(b: &[u8]) -> u32 {
@@ -168,12 +172,21 @@ pub fn read_anim_raw(data: &[u8]) -> Result<Anim, IffError> {
     let mut bufs = [start.clone(), start];
     let mut frames = vec![first.bitmap.clone()];
     let mut jiffies = vec![first_reltime(first_form)];
+    let mut cmaps = vec![None];
     for (n, form) in forms.iter().enumerate().skip(1) {
         let mut anhd: Option<&[u8]> = None;
         let mut dlta: Option<&[u8]> = None;
         let mut body: Option<&[u8]> = None;
+        let mut cmap = None;
         for (id, c) in chunks(&form[4..]) {
             match id {
+                b"CMAP" => {
+                    cmap = Some(
+                        c.as_chunks::<3>().0.iter()
+                            .map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32)
+                            .collect(),
+                    )
+                }
                 b"ANHD" => anhd = Some(c),
                 b"DLTA" => dlta = Some(c),
                 b"BODY" => body = Some(c),
@@ -210,6 +223,7 @@ pub fn read_anim_raw(data: &[u8]) -> Result<Anim, IffError> {
         }
         frames.push(from_planes(&bufs[target], w, h));
         jiffies.push(reltime);
+        cmaps.push(cmap);
     }
     // DeluxePaint's DPAN chunk gives the frame count: the looping frames
     // after it go. Without one, two final frames repeating the first two
@@ -222,14 +236,17 @@ pub fn read_anim_raw(data: &[u8]) -> Result<Anim, IffError> {
     if let Some(count) = dpan.filter(|&c| c >= 1 && c < n) {
         frames.truncate(count);
         jiffies.truncate(count);
+        cmaps.truncate(count);
     } else if n >= 4 && frames[n - 2].pixels == frames[0].pixels && frames[n - 1].pixels == frames[1].pixels {
         frames.truncate(n - 2);
         jiffies.truncate(n - 2);
+        cmaps.truncate(n - 2);
     }
     Ok(Anim {
         first,
         frames,
         jiffies,
+        cmaps,
     })
 }
 
@@ -364,11 +381,26 @@ fn anhd(op: u8, w: i32, h: i32, reltime: u32) -> Vec<u8> {
 /// bitmap is ignored); `frames` are the pictures, each shown for
 /// `jiffies` (1/60 s).
 pub fn write_anim(first: &Ilbm, frames: &[Bitmap], jiffies: u32) -> Vec<u8> {
+    write_anim_palettes(first, frames, jiffies, None)
+}
+
+/// `write_anim` with each frame's own palette (`pals`, one per frame;
+/// the first frame's goes in its ILBM): a frame whose palette differs
+/// from the one before gets a CMAP.
+pub fn write_anim_palettes(
+    first: &Ilbm,
+    frames: &[Bitmap],
+    jiffies: u32,
+    pals: Option<&[Vec<crate::palette::Rgb>]>,
+) -> Vec<u8> {
     let depth = first.depth.max(1);
-    let f0 = Ilbm {
+    let mut f0 = Ilbm {
         bitmap: frames[0].clone(),
         ..first.clone()
     };
+    if let Some(p) = pals.and_then(|p| p.first()) {
+        f0.colors = p.clone();
+    }
     let mut form = b"ANIM".to_vec();
     // The first frame: an ILBM, with an ANHD giving its time.
     let ilbm = iff::write_ilbm(&f0);
@@ -393,6 +425,17 @@ pub fn write_anim(first: &Ilbm, frames: &[Bitmap], jiffies: u32) -> Vec<u8> {
             let dlta = encode_op5(&bufs[b], &target, rb, h as usize);
             let mut inner = b"ILBM".to_vec();
             push_chunk(&mut inner, b"ANHD", &anhd(5, w, h, jiffies));
+            if let Some(p) = pals
+                && p.len() == n
+                && p[i % n] != p[(i - 1) % n]
+            {
+                let cmap: Vec<u8> = p[i % n]
+                    .iter()
+                    .take(1 << depth)
+                    .flat_map(|&c| [(c >> 16) as u8, (c >> 8) as u8, c as u8])
+                    .collect();
+                push_chunk(&mut inner, b"CMAP", &cmap);
+            }
             push_chunk(&mut inner, b"DLTA", &dlta);
             push_chunk(&mut form, b"FORM", &inner);
             bufs[b] = target;

@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use dpaint_engine::palette::{MAX_COLORS, Rgb};
 use dpaint_engine::{Bitmap, Brush, Rect};
 
 use crate::dp::{Dp, Pickup};
@@ -162,6 +163,12 @@ pub struct AnimState {
     pub mv: crate::movereq::MoveState,
     /// Anim ▸ Camera Move.
     pub cam: crate::camera::CamState,
+    /// Each frame's palette number (DeluxePaint V's multiple-palette
+    /// animations), an index into `palettes`. The current frame's palette
+    /// is `Dp::colors`; its slot here is brought up to date when the
+    /// frame is left.
+    pub frame_pal: Vec<usize>,
+    pub palettes: Vec<[Rgb; MAX_COLORS]>,
 }
 
 impl Default for AnimState {
@@ -184,6 +191,8 @@ impl Default for AnimState {
             strip_down: None,
             mv: Default::default(),
             cam: Default::default(),
+            frame_pal: vec![0],
+            palettes: vec![[0; MAX_COLORS]],
         }
     }
 }
@@ -228,6 +237,7 @@ impl Dp {
     pub fn reset_frames(&mut self) {
         self.anim.play = None;
         self.anim.frames = vec![Bitmap::new(0, 0, 0)];
+        self.one_palette();
         self.anim.cur = 0;
         self.anim.range = (0, 0);
         self.anim.goto = 0;
@@ -244,6 +254,8 @@ impl Dp {
         self.history_clear();
         let n = frames.len();
         self.anim.frames = frames;
+        self.one_palette();
+        self.anim.frame_pal = vec![0; n];
         self.anim.cur = 0;
         self.anim.range = (0, n - 1);
         if n > 1 {
@@ -265,6 +277,13 @@ impl Dp {
         let next = std::mem::replace(&mut self.anim.frames[i], Bitmap::new(0, 0, 0));
         self.anim.frames[cur] = std::mem::replace(&mut self.canvas, next);
         self.anim.cur = i;
+        // A frame with a palette of its own brings it in.
+        let (from, to) = (self.frame_palette(cur), self.frame_palette(i));
+        if from != to {
+            self.anim.palettes[from] = self.colors;
+            let cols = self.anim.palettes[to];
+            self.load_colors(&cols);
+        }
         self.undo_reset();
         if self.ps.fx.base.is_some() {
             self.ps.fx.base = Some(std::sync::Arc::new(self.canvas.clone()));
@@ -297,8 +316,10 @@ impl Dp {
 
     fn insert_copies(&mut self, k: usize) {
         let at = self.anim.cur + 1;
+        let p = self.frame_palette(self.anim.cur);
         for _ in 0..k {
             self.anim.frames.insert(at, self.canvas.clone());
+            self.anim.frame_pal.insert(at.min(self.anim.frame_pal.len()), p);
         }
         let n = self.n_frames();
         self.anim.range = (0, n - 1);
@@ -313,11 +334,14 @@ impl Dp {
         }
         let at = at.min(self.n_frames());
         let k = frames.len();
+        // New frames take the current frame's palette.
+        let p = self.frame_palette(self.anim.cur);
         if at <= self.anim.cur {
             self.anim.cur += k;
         }
         for (i, f) in frames.into_iter().enumerate() {
             self.anim.frames.insert(at + i, f);
+            self.anim.frame_pal.insert((at + i).min(self.anim.frame_pal.len()), p);
         }
         let n = self.n_frames();
         self.anim.range = (0, n - 1);
@@ -348,17 +372,27 @@ impl Dp {
         self.anim.play = None;
         // The picture back in its slot, then out with the range.
         let cur = self.anim.cur;
+        let was = self.frame_palette(cur);
+        self.anim.palettes[was] = self.colors;
         self.anim.frames[cur] = std::mem::replace(&mut self.canvas, Bitmap::new(0, 0, 0));
         if to - from + 1 >= n {
             let bg = self.ps.bg;
             let mut f = self.anim.frames.swap_remove(0);
             f.fill(bg);
             self.anim.frames = vec![f];
+            self.anim.frame_pal = vec![was];
         } else {
             self.anim.frames.drain(from..=to);
+            let fp = &mut self.anim.frame_pal;
+            fp.drain(from.min(fp.len())..=to.min(fp.len().saturating_sub(1)));
         }
         let n = self.n_frames();
         let cur = if cur > to { cur - (to - from + 1) } else { cur.min(from) }.min(n - 1);
+        let now = self.frame_palette(cur);
+        if now != was {
+            let cols = self.anim.palettes[now];
+            self.load_colors(&cols);
+        }
         self.canvas = std::mem::replace(&mut self.anim.frames[cur], Bitmap::new(0, 0, 0));
         self.anim.cur = cur;
         self.anim.range = (0, n - 1);
@@ -542,6 +576,46 @@ impl Dp {
         self.user_br();
     }
 
+    /// Brush ▸ Spare ▸ Brush→Spare (Alt+N): the brush, or the AnimBrush's
+    /// current cel, kept as the spare brush.
+    pub fn brush_to_spare(&mut self) {
+        if let Some(b) = &self.brush {
+            self.spare_brush = Some(b.clone());
+            self.sync_menus();
+        }
+    }
+
+    /// Brush ▸ Spare ▸ Brush⇄Spare (Alt+B).
+    pub fn swap_spare_brush(&mut self) {
+        let Some(spare) = self.spare_brush.take() else { return };
+        self.spare_brush = self.brush.take();
+        if self.anim.brush_on {
+            self.anim.brush_on = false;
+        }
+        self.brush = Some(spare);
+        self.clear_br_xform();
+        self.pen = dpaint_engine::brush::USER_BRUSH;
+        self.user_br();
+        self.sync_menus();
+    }
+
+    /// Brush ▸ Spare ▸ Morph→Spare (Alt+M): asks how many cels.
+    pub fn show_morph(&mut self) {
+        if self.brush.is_some() && self.spare_brush.is_some() {
+            self.show_anim_form(FormKind::Morph);
+        }
+    }
+
+    /// An AnimBrush changing the brush into the spare brush (DeluxePaint
+    /// V's metamorphosis; `dpaint_engine::morph`).
+    pub fn morph_to_spare(&mut self, cels: usize) {
+        let (Some(from), Some(to)) = (self.brush.clone(), self.spare_brush.clone()) else {
+            return;
+        };
+        let cels = dpaint_engine::morph::morph(&from, &to, &self.colors, self.n_colors, cels);
+        self.set_anim_brush(cels);
+    }
+
     pub fn free_anim_brush(&mut self) {
         self.anim.brush = None;
         self.anim.brush_on = false;
@@ -684,6 +758,13 @@ impl Dp {
                 max: 60,
                 slider: true,
             }],
+            FormKind::Morph => vec![Ctl::Number {
+                label: "Cels",
+                value: 11,
+                min: 2,
+                max: 200,
+                slider: false,
+            }],
             FormKind::AnimBrushPickup => vec![Ctl::Number {
                 label: "Cels",
                 value: (n - cur).max(2) as i32,
@@ -711,6 +792,42 @@ impl Dp {
                         value: a.cur as i32 + 1,
                         min: 1,
                         max: a.cels.len() as i32,
+                        slider: false,
+                    },
+                ]
+            }
+            FormKind::FramePalette => {
+                let n = self.n_frames() as i32;
+                vec![
+                    Ctl::Number {
+                        label: "Palette",
+                        value: self.frame_palette(cur) as i32 + 1,
+                        min: 1,
+                        max: self.anim.palettes.len() as i32,
+                        slider: false,
+                    },
+                    Ctl::Choice {
+                        label: "Use",
+                        options: &["That One", "A New One"],
+                        value: 0,
+                    },
+                    Ctl::Choice {
+                        label: "Frames",
+                        options: &["Current", "Range", "All"],
+                        value: 0,
+                    },
+                    Ctl::Number {
+                        label: "From",
+                        value: cur as i32 + 1,
+                        min: 1,
+                        max: n,
+                        slider: false,
+                    },
+                    Ctl::Number {
+                        label: "To",
+                        value: n,
+                        min: 1,
+                        max: n,
                         slider: false,
                     },
                 ]
@@ -780,6 +897,7 @@ impl Dp {
             FormKind::PlayRange => self.anim.range = (frame(0).min(frame(1)), frame(0).max(frame(1))),
             FormKind::FrameRate => self.anim.fps = f.number(0) as u32,
             FormKind::AnimBrushPickup => self.start_anim_pickup(f.number(0) as usize),
+            FormKind::Morph => self.morph_to_spare(f.number(0) as usize),
             FormKind::AnimBrushSettings => {
                 if let Some(a) = self.anim.brush.as_mut() {
                     a.dir = [CelDir::Forward, CelDir::Backward, CelDir::PingPong][f.choice(0)];
@@ -790,6 +908,27 @@ impl Dp {
                 if self.anim.brush_on {
                     self.load_cel();
                 }
+            }
+            FormKind::FramePalette => {
+                let n = self.n_frames();
+                let (a, b) = match f.choice(2) {
+                    0 => (self.anim.cur, self.anim.cur),
+                    1 => {
+                        let (a, b) = (f.number(3).max(1) as usize - 1, f.number(4).max(1) as usize - 1);
+                        (a.min(b).min(n - 1), a.max(b).min(n - 1))
+                    }
+                    _ => (0, n - 1),
+                };
+                let p = if f.choice(1) == 1 {
+                    // A new palette, a copy of the one the range starts with.
+                    self.store_palette();
+                    let copy = self.anim.palettes[self.frame_palette(a)];
+                    self.anim.palettes.push(copy);
+                    self.anim.palettes.len() - 1
+                } else {
+                    (f.number(0).max(1) as usize - 1).min(self.anim.palettes.len() - 1)
+                };
+                self.assign_palette(a, b, p);
             }
             FormKind::LightTable => {
                 let lt = &mut self.anim.lt;
@@ -806,5 +945,169 @@ impl Dp {
             }
             _ => {}
         }
+    }
+
+    // ---- Frame palettes (DeluxePaint V's Set Frame Palette) ----
+
+    /// Frame i's palette number.
+    pub fn frame_palette(&self, i: usize) -> usize {
+        self.anim
+            .frame_pal
+            .get(i)
+            .copied()
+            .unwrap_or(0)
+            .min(self.anim.palettes.len() - 1)
+    }
+
+    /// Whether frames have palettes of their own.
+    pub fn multi_palette(&self) -> bool {
+        self.anim.palettes.len() > 1
+    }
+
+    /// Every frame back on one palette, the one in use.
+    fn one_palette(&mut self) {
+        self.anim.palettes = vec![self.colors];
+        self.anim.frame_pal = vec![0; self.anim.frames.len()];
+    }
+
+    /// The current frame's palette slot brought up to date.
+    pub fn store_palette(&mut self) {
+        let p = self.frame_palette(self.anim.cur);
+        self.anim.palettes[p] = self.colors;
+    }
+
+    /// Frames a..=b take palette p; the current frame's colours change if
+    /// it is one of them.
+    fn assign_palette(&mut self, a: usize, b: usize, p: usize) {
+        self.store_palette();
+        let n = self.n_frames();
+        self.anim.frame_pal.resize(n, 0);
+        for fp in &mut self.anim.frame_pal[a..=b.min(n - 1)] {
+            *fp = p;
+        }
+        let cols = self.anim.palettes[self.frame_palette(self.anim.cur)];
+        self.load_colors(&cols);
+        self.drop_unused_palettes();
+    }
+
+    /// Palettes no frame uses go, and the rest are numbered in order.
+    fn drop_unused_palettes(&mut self) {
+        let used: Vec<usize> = (0..self.anim.palettes.len())
+            .filter(|p| self.anim.frame_pal.contains(p))
+            .collect();
+        if used.len() == self.anim.palettes.len() {
+            return;
+        }
+        let pals = used.iter().map(|&p| self.anim.palettes[p]).collect();
+        for fp in self.anim.frame_pal.iter_mut() {
+            *fp = used.iter().position(|&p| p == *fp).unwrap_or(0);
+        }
+        self.anim.palettes = pals;
+    }
+
+    /// Each frame's palette, for saving.
+    pub fn frame_palettes(&self) -> Vec<Vec<Rgb>> {
+        let n = self.n_colors;
+        (0..self.n_frames())
+            .map(|i| {
+                let p = self.frame_palette(i);
+                if p == self.frame_palette(self.anim.cur) {
+                    self.colors[..n].to_vec()
+                } else {
+                    self.anim.palettes[p][..n].to_vec()
+                }
+            })
+            .collect()
+    }
+
+    /// Frames given their palettes, as a file had them: None keeps the
+    /// frame before's.
+    pub fn set_frame_palettes(&mut self, cmaps: &[Option<Vec<Rgb>>]) {
+        if cmaps.iter().all(Option::is_none) {
+            return;
+        }
+        let mut pals: Vec<[Rgb; MAX_COLORS]> = vec![self.colors];
+        let mut fp = Vec::with_capacity(cmaps.len());
+        for c in cmaps {
+            if let Some(c) = c {
+                let mut p = pals[*fp.last().unwrap_or(&0)];
+                for (d, &s) in p.iter_mut().zip(c) {
+                    *d = s;
+                }
+                // The same palette as one already met counts as that one.
+                let k = pals.iter().position(|q| *q == p).unwrap_or_else(|| {
+                    pals.push(p);
+                    pals.len() - 1
+                });
+                fp.push(k);
+            } else {
+                fp.push(*fp.last().unwrap_or(&0));
+            }
+        }
+        fp.resize(self.n_frames(), *fp.last().unwrap_or(&0));
+        self.anim.palettes = pals;
+        self.anim.frame_pal = fp;
+        let cols = self.anim.palettes[self.frame_palette(self.anim.cur)];
+        self.load_colors(&cols);
+    }
+
+    /// Anim ▸ Frames ▸ Frame Palette Info: which frames use which palette;
+    /// Free gives the current palette's frames the one before.
+    pub fn show_frame_palette_info(&mut self) {
+        use crate::confirm::{After, Choice, ConfirmReq};
+        let mut lines = Vec::new();
+        for p in 0..self.anim.palettes.len() {
+            let frames: Vec<usize> = (0..self.n_frames()).filter(|&i| self.frame_palette(i) == p).collect();
+            let mut runs: Vec<String> = Vec::new();
+            let mut i = 0;
+            while i < frames.len() {
+                let s = frames[i];
+                while i + 1 < frames.len() && frames[i + 1] == frames[i] + 1 {
+                    i += 1;
+                }
+                let e = frames[i];
+                runs.push(if s == e { format!("{}", s + 1) } else { format!("{}–{}", s + 1, e + 1) });
+                i += 1;
+            }
+            let mark = if p == self.frame_palette(self.anim.cur) { "  (this frame's)" } else { "" };
+            lines.push(format!("Palette {}: frames {}{mark}", p + 1, runs.join(", ")));
+        }
+        let buttons = if self.multi_palette() {
+            vec![("Free This Palette", Choice::Go), ("Close", Choice::Cancel)]
+        } else {
+            vec![("Close", Choice::Cancel)]
+        };
+        self.requester = Some(crate::requesters::Requester::Confirm(ConfirmReq {
+            after: After::FreeFramePalette,
+            title: "Frame Palette Info".into(),
+            lines,
+            buttons,
+            down: None,
+        }));
+    }
+
+    /// Frame Palette Info ▸ Free: the current palette's frames take the
+    /// palette of the frame before its first, or after it at the start.
+    pub fn free_frame_palette(&mut self) {
+        if !self.multi_palette() {
+            return;
+        }
+        self.store_palette();
+        let p = self.frame_palette(self.anim.cur);
+        let n = self.n_frames();
+        let first = (0..n).find(|&i| self.frame_palette(i) == p).unwrap_or(0);
+        let other = if first > 0 {
+            self.frame_palette(first - 1)
+        } else {
+            (0..n).map(|i| self.frame_palette(i)).find(|&q| q != p).unwrap_or(0)
+        };
+        for i in 0..n {
+            if self.frame_palette(i) == p {
+                self.anim.frame_pal[i] = other;
+            }
+        }
+        let cols = self.anim.palettes[self.frame_palette(self.anim.cur)];
+        self.load_colors(&cols);
+        self.drop_unused_palettes();
     }
 }

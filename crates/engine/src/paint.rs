@@ -179,6 +179,8 @@ pub struct Effects {
     pub aa: AntiAlias,
     /// The background texture, when on.
     pub texture: Option<Arc<Texture>>,
+    /// The paint medium (Effect ▸ Media), which works with a texture.
+    pub media: Option<crate::media::Media>,
     /// The picture as the stroke began: Process and Translucency blend
     /// with this, so a stroke doesn't build up over itself.
     pub base: Option<Arc<Bitmap>>,
@@ -386,7 +388,10 @@ impl PaintState {
         // Translucency lets through, times the texture's level.
         let t = self.fx.translucency.min(100) as u32;
         let on = (100 - t) * level as u32;
-        if on < 100 * 255 {
+        if let Some(m) = self.fx.media.filter(|_| self.fx.texture.is_some()) {
+            // A medium decides how the paint lands, given the level.
+            n = m.apply(o, n, (on / 100) as u8);
+        } else if on < 100 * 255 {
             n = lerp_rgb(n, o, 100 * 255 - on, 100 * 255);
         }
         if n == self.rgb_of(c) {

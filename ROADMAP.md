@@ -165,10 +165,8 @@ file formats.
 - Done: Page Setup on the Mac, and paper size and orientation in its
   print panel (the user's request; Linux's and Windows' dialogs have
   them).
-- Not done: DeluxePaint V's Media libraries (Chalk, Felt Tip, Oil,
-  Watercolour). They are Amiga program code, not data, so there is
-  nothing to port without seeing them run; a later phase could imitate
-  them in an emulator session.
+- Later done: DeluxePaint V's Media libraries, ported from their 68000
+  code (see Not scheduled).
 - Done: the CD's 12 patterns and 51 textures ship in the library
   (`assets/patterns`, `assets/textures`, the user's choice), and
   Fill Type ▸ Load Pattern… and Texture ▸ Load… start there.
@@ -202,15 +200,26 @@ Aseprite's colour modes, with conversion both ways.
 
 ## Not scheduled
 
-Not on the plan unless asked for:
+Not on the plan unless asked for: nothing at present. Done from this
+list (2026-12-18, at the user's request):
 
-- Per-frame palettes (multiple-palette animations).
-- Metamorphosis AnimBrushes (morphing one brush into another, with
-  Brush ▸ Spare).
-- The paint media: oil, chalk, felt-tip, watercolour. On the CD these are
-  compiled Amiga programs, so they would be rewritten from the manual.
-- Corral brush pickup.
-- Pressure-sensitive tablets.
+- Multiple-palette animations: Anim ▸ Frames ▸ Set Frame Palette… and
+  Frame Palette Info… (with Free); each frame's palette number, switched
+  as frames change (also in playback); ANIM files carry a CMAP in each
+  frame whose palette changes, read and written (`cmaps` in the engine's
+  `anim.rs`). GIF and APNG saves warn that they keep one palette.
+- Metamorphosis: Brush ▸ Spare ▸ Brush → Spare (Alt+N), Brush ⇄ Spare
+  (Alt+B) and Morph → Spare… (Alt+M), which makes an AnimBrush from the
+  brush to the spare brush (`morph.rs`: blended signed distance fields
+  for the shape, RGB for the colours; DeluxePaint V's method isn't
+  known).
+- The paint media: Effect ▸ Media ▸ Chalk, Felt Tip, Oil, Watercolour
+  (`media.rs`). Ported from the CD's media libraries' 68000 code, which
+  is small: each is one function of the old colour, the paint colour and
+  the texture level. They act only with a texture on, as in DeluxePaint V.
+
+Decided against (2026-12-18): pressure-sensitive tablets. Corral pickup
+was already done as the Brush Selector's Lasso, with the magic wand.
 
 ## Known limits
 

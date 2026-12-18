@@ -29,6 +29,8 @@ pub enum FormKind {
     AnimBrushPickup,
     AnimBrushSettings,
     LightTable,
+    Morph,
+    FramePalette,
 }
 
 impl FormKind {
@@ -48,6 +50,8 @@ impl FormKind {
                 | AnimBrushPickup
                 | AnimBrushSettings
                 | LightTable
+                | Morph
+                | FramePalette
         )
     }
 }
@@ -173,6 +177,8 @@ impl FormReq {
             FormKind::AnimBrushPickup => "Pick Up AnimBrush",
             FormKind::AnimBrushSettings => "AnimBrush Settings",
             FormKind::LightTable => "LightTable",
+            FormKind::Morph => "Morph to Spare",
+            FormKind::FramePalette => "Set Frame Palette",
         }
     }
 

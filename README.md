@@ -67,6 +67,12 @@ being added, following the DeluxePaint V manual
     other formats go by brightness. On toggles it (and loads one if there
     is none), Invert swaps where paint goes, Free forgets it. The library's
     textures folder holds DeluxePaint V's 51 textures.
+  - **Media** (DeluxePaint V), with a texture on: how paint lands on what
+    is there. Chalk builds the colour up through the texture, Felt Tip
+    darkens over other colours like a dirty marker, Oil moves the hue,
+    saturation and brightness toward the paint like an oil pastel, and
+    Watercolour lays a soft tint. Ported from DeluxePaint V's media
+    libraries. They show best in 256-colour pictures.
   - **Perspective**: Do (keypad Enter) turns the brush in 3D around its
     handle. Keypad 7/8, 4/5 and 1/2 turn it about X, Y and Z (Shift: the angle
     step, 90° by default), 9, 6 and 3 straighten one axis, 0 resets, `.` sets
@@ -218,7 +224,16 @@ A picture named on the command line is opened at start.
   several frames as the cels of one brush, which steps through them as you
   paint (Settings: forward, backward or ping-pong, the duration, the
   current cel). Flips, rotation by 90° and stretching apply to every cel.
-  AnimBrushes open and save as ANIM files too.
+  AnimBrushes open and save as ANIM files too. Brush ▸ Spare keeps a
+  second brush (Brush → Spare, Alt+N; swap them with Alt+B), and Morph →
+  Spare (Alt+M) makes an AnimBrush that changes the brush into the spare
+  one over the cels you ask for (DeluxePaint V's metamorphosis; try
+  egg.brush and chicken.brush from the library).
+- **Frame palettes** (DeluxePaint V): Anim ▸ Frames ▸ Set Frame Palette
+  gives frames a palette of their own (a new one, or another's by number);
+  the colours change as you move through the frames and as it plays, and
+  ANIM files keep them. Frame Palette Info lists which frames use which
+  palette and frees one.
 - **LightTable** (Effect ▸ LightTable, `l`): up to four other frames, or the
   spare page, show faded in the picture's background, for drawing
   in-betweens. Settings picks each layer's frame (−1 the previous, 1 the

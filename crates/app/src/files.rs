@@ -182,7 +182,8 @@ fn encode_anim(dp: &Dp, fmt: Format) -> Result<Vec<u8>, String> {
             let first = anim_header(dp, w, h, iff::MSK_NONE, dp.ps.bg as u16);
             let frames: Vec<Bitmap> = frames.into_iter().cloned().collect();
             let jiffies = (60 / dp.anim.fps.max(1)).max(1);
-            Ok(anim::write_anim(&first, &frames, jiffies))
+            let pals = dp.multi_palette().then(|| dp.frame_palettes());
+            Ok(anim::write_anim_palettes(&first, &frames, jiffies, pals.as_deref()))
         }
         _ => Err("animations save as IFF ANIM, GIF or APNG".into()),
     }
@@ -197,10 +198,13 @@ pub struct PendingSave {
 }
 
 /// What a save in a format other than IFF drops, worth a warning.
-fn losses(dp: &Dp, fmt: Format) -> Vec<&'static str> {
+fn losses(dp: &Dp, fmt: Format, anim: bool) -> Vec<&'static str> {
     let mut v = Vec::new();
     if matches!(fmt, Format::Iff | Format::Pbm) {
         return v;
+    }
+    if anim && dp.multi_palette() {
+        v.push("each frame's own palette: every frame gets this frame's");
     }
     // Ranges the user set (or a file brought), not the starting ones.
     let key = |r: &cycle::Range| (r.low, r.high, r.rate, r.active, r.reverse);
@@ -226,7 +230,7 @@ fn save_doc(dp: &mut Dp, path: PathBuf, anim: bool, then: Option<After>) {
         dp.message(" Animations save as ANIM, GIF or APNG:", &file_name(&path));
         return;
     }
-    let lost = losses(dp, fmt);
+    let lost = losses(dp, fmt, anim);
     if !lost.is_empty() && !dp.warned.contains(&path) {
         let mut lines = vec![format!("Saving {} as {} loses", file_name(&path), fmt.name())];
         lines.extend(lost.iter().map(|l| format!("  •  {l}")));
@@ -453,6 +457,7 @@ pub fn load_anim(dp: &mut Dp, path: &Path) {
                 })
                 .collect();
             dp.set_frames(frames);
+            dp.set_frame_palettes(&a.cmaps);
             // The rate the file gives, in jiffies (1/60 s) a frame.
             if let Some(&j) = a.jiffies.get(1).or(a.jiffies.first())
                 && j > 0 {
@@ -479,7 +484,7 @@ pub fn load_anim_brush(dp: &mut Dp, path: &Path) {
             Ok(o) => {
                 let mut frames = vec![o.ilbm.bitmap.clone()];
                 frames.extend(o.more);
-                anim::Anim { jiffies: vec![1; frames.len()], first: o.ilbm, frames }
+                anim::Anim { jiffies: vec![1; frames.len()], cmaps: vec![None; frames.len()], first: o.ilbm, frames }
             }
             Err(_) => {
                 dp.message(" Not an AnimBrush:", &file_name(path));

@@ -29,6 +29,8 @@ pub enum After {
     FontColors,
     /// A pattern was loaded: take its colours (`files::load_pattern`).
     PatternColors,
+    /// Frame Palette Info ▸ Free.
+    FreeFramePalette,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +183,7 @@ impl Dp {
                     down: None,
                 }
             }
-            After::LossySave | After::FontColors | After::PatternColors => return,
+            After::LossySave | After::FontColors | After::PatternColors | After::FreeFramePalette => return,
             After::CameraNew => {
                 if !self.modified() {
                     return self.proceed(after);
@@ -259,6 +261,7 @@ impl Dp {
             After::OpenRecent(i) => self.open_recent(i),
             After::LossySave => {}
             After::FontColors => self.use_font_colors(),
+            After::FreeFramePalette => self.free_frame_palette(),
             After::PatternColors => {
                 for (i, c) in self.pattern_colors.take().unwrap_or_default().into_iter().enumerate() {
                     self.set_color(i, c);

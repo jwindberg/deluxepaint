@@ -42,6 +42,8 @@ pub enum Cmd {
     PageSetup,
     TranslucencyOn,
     TextureOn,
+    /// Effect ▸ Media: None (None) or one of `Media::ALL`.
+    Media(Option<usize>),
     TextureLoad,
     TextureInvert,
     TextureFree,
@@ -80,6 +82,11 @@ pub enum Cmd {
     AnimBrushSettings,
     AnimBrushUse,
     AnimBrushFree,
+    BrushToSpare,
+    FramePalette,
+    FramePaletteInfo,
+    SwapSpareBrush,
+    MorphToSpare,
     LightTableOn,
     LightTableMerge,
     LightTableDim,
@@ -324,6 +331,14 @@ pub fn build() -> Vec<Menu> {
                     ],
                 ),
                 sub(
+                    "Spare",
+                    vec![
+                        it("Brush → Spare", "Alt+N", Cmd::BrushToSpare),
+                        it("Brush ⇄ Spare", "Alt+B", Cmd::SwapSpareBrush),
+                        it("Morph → Spare…", "Alt+M", Cmd::MorphToSpare),
+                    ],
+                ),
+                sub(
                     "Change Color",
                     vec![
                         it("Background → Foreground", "", Cmd::BgToFg),
@@ -396,6 +411,16 @@ pub fn build() -> Vec<Menu> {
                     ],
                 ),
                 sub(
+                    "Media",
+                    vec![
+                        it("None", "", Cmd::Media(None)),
+                        sep(it("Chalk", "", Cmd::Media(Some(0)))),
+                        it("Felt Tip", "", Cmd::Media(Some(1))),
+                        it("Oil", "", Cmd::Media(Some(2))),
+                        it("Watercolour", "", Cmd::Media(Some(3))),
+                    ],
+                ),
+                sub(
                     "Texture",
                     vec![
                         it("On", "", Cmd::TextureOn),
@@ -444,6 +469,8 @@ pub fn build() -> Vec<Menu> {
                         it("Copy…", "", Cmd::CopyFrames),
                         it("Delete…", "", Cmd::DeleteFrames),
                         sep(it("Frame Rate…", "", Cmd::FrameRate)),
+                        sep(it("Set Frame Palette…", "", Cmd::FramePalette)),
+                        it("Frame Palette Info…", "", Cmd::FramePaletteInfo),
                     ],
                 )),
                 sub(

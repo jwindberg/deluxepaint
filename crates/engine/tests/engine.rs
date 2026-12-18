@@ -798,6 +798,23 @@ fn anim_round_trips_through_method_5_deltas() {
         assert_eq!(got.pixels, want.pixels);
     }
     assert_eq!(a.jiffies[1], 4);
+
+    // With frames 3 and 4 on a palette of their own, those frames carry a
+    // CMAP, and reading gives it back where it changes.
+    let p1 = first.colors.clone();
+    let mut p2 = p1.clone();
+    p2[1] = 0xff0000;
+    let pals = vec![p1.clone(), p1.clone(), p2.clone(), p2.clone(), p1.clone(), p1];
+    let bytes = dpaint_engine::anim::write_anim_palettes(&first, &frames, 4, Some(&pals));
+    let a = read_anim(&bytes).unwrap();
+    assert_eq!(a.frames.len(), 6);
+    assert!(a.cmaps[0].is_none() && a.cmaps[1].is_none());
+    assert_eq!(a.cmaps[2].as_deref(), Some(&p2[..]));
+    assert!(a.cmaps[3].is_none());
+    assert_eq!(a.cmaps[4].as_ref().map(|c| c[1]), Some(first.colors[1]));
+    for (got, want) in a.frames.iter().zip(&frames) {
+        assert_eq!(got.pixels, want.pixels);
+    }
 }
 
 #[test]
@@ -1166,5 +1183,36 @@ mod texture {
         let mut t = Texture::from_indexes(&tex, 1);
         t.invert();
         assert_eq!((t.at(0, 0), t.at(1, 0), t.at(2, 0)), (255, 0, 255));
+    }
+}
+
+mod morph {
+    use dpaint_engine::Bitmap;
+    use dpaint_engine::brush::Brush;
+    use dpaint_engine::morph::morph;
+    use dpaint_engine::palette::default_palette;
+
+    /// A w × h brush of colour c with a transparent (0) border of `pad`.
+    fn block(w: i32, h: i32, pad: i32, c: u8) -> Brush {
+        let mut b = Bitmap::new(w, h, 0);
+        for y in pad..h - pad {
+            for x in pad..w - pad {
+                b.set(x, y, c);
+            }
+        }
+        Brush::from_pict(b, 0)
+    }
+
+    #[test]
+    fn the_ends_are_the_two_brushes() {
+        let pal = default_palette(5);
+        let (a, b) = (block(20, 10, 2, 1), block(30, 30, 0, 4));
+        let cels = morph(&a, &b, &pal, 32, 6);
+        assert_eq!(cels.len(), 6);
+        assert_eq!(cels[0].pict.pixels, a.pict.pixels);
+        assert_eq!(cels[5].pict.pixels, b.pict.pixels);
+        // In between, the size grows and the colour moves away from 1.
+        assert!(cels[2].w() > 20 && cels[2].w() < 30);
+        assert!(cels.iter().all(|c| c.mask.iter().any(|&m| m)));
     }
 }

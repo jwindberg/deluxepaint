@@ -280,10 +280,14 @@ pub struct Dp {
     /// Effect ▸ Texture: the background texture, and whether it's on.
     pub texture: Option<std::sync::Arc<dpaint_engine::paint::Texture>>,
     pub texture_on: bool,
+    /// Effect ▸ Media.
+    pub media: Option<dpaint_engine::media::Media>,
     pub texture_path: Option<PathBuf>,
     pub pattern_path: Option<PathBuf>,
     /// A loaded pattern's colours, while the user is asked about them.
     pub pattern_colors: Option<Vec<u32>>,
+    /// Brush ▸ Spare: the spare brush.
+    pub spare_brush: Option<Brush>,
     pub tgrid: (i32, i32),
     pub grorg: (i32, i32),
     pub siz: i32,
@@ -529,9 +533,11 @@ impl Dp {
             fill_pattern: None,
             texture: None,
             texture_on: false,
+            media: None,
             texture_path: None,
             pattern_path: None,
             pattern_colors: None,
+            spare_brush: None,
             tgrid: (8, 8),
             grorg: (0, 0),
             siz: 1,
@@ -986,6 +992,8 @@ impl Dp {
         let legal: Vec<bool> = (0..PaintMode::MENU.len()).map(|i| self.legal_mode(i)).collect();
         let user_mode = self.user_mode;
         let (texture_on, has_texture) = (self.texture_on, self.texture.is_some());
+        let media = self.media;
+        let (has_spare, has_brush) = (self.spare_brush.is_some() && self.brush.is_some(), self.brush.is_some());
         let fc = &self.font.choice;
         let font_flags = (fc.bold, fc.italic, fc.underline, fc.smooth, fc.kind == crate::fonts::Kind::Vector);
         let depth = self.fmt.depth;
@@ -1028,6 +1036,9 @@ impl Dp {
                 item.enabled = legal[i];
             }
             Some(Cmd::TextureOn) => item.checked = texture_on,
+            Some(Cmd::Media(m)) => item.checked = m.map(|i| dpaint_engine::media::Media::ALL[i]) == media,
+            Some(Cmd::SwapSpareBrush | Cmd::MorphToSpare) => item.enabled = has_spare,
+            Some(Cmd::BrushToSpare) => item.enabled = has_brush,
             Some(Cmd::TextureInvert | Cmd::TextureFree) => item.enabled = has_texture,
             Some(Cmd::FontBold) => item.checked = font_flags.0,
             Some(Cmd::FontItalic) => item.checked = font_flags.1,
@@ -1885,6 +1896,7 @@ impl Dp {
             translucency: if self.translucent_on { self.translucency } else { 0 },
             aa: self.aa,
             texture: self.texture.clone().filter(|_| self.texture_on),
+            media: self.media,
             base,
         };
     }
@@ -3553,6 +3565,9 @@ impl Dp {
                 'a' => self.new_imode(IMode::AirBrush),
                 // Switches between the Old Style and Standard airbrush.
                 'A' => self.air_standard = !self.air_standard,
+                'b' if self.alt => self.command(Cmd::SwapSpareBrush),
+                'n' if self.alt => self.command(Cmd::BrushToSpare),
+                'm' if self.alt => self.command(Cmd::MorphToSpare),
                 'b' => self.choose_sel_brush(),
                 'B' => self.user_br(),
                 'c' => self.new_imode(IMode::Circ),
@@ -3692,6 +3707,18 @@ impl Dp {
             // With no texture, On/Off loads one first (DeluxePaint V).
             Cmd::TextureOn if self.texture.is_none() => self.requests.push(Request::LoadTexture),
             Cmd::TextureOn => self.texture_on = !self.texture_on,
+            Cmd::Media(m) => {
+                self.media = m.map(|i| dpaint_engine::media::Media::ALL[i]);
+                // Media work with a texture (DeluxePaint V): with none on,
+                // choose one.
+                if self.media.is_some() && !(self.texture_on && self.texture.is_some()) {
+                    if self.texture.is_some() {
+                        self.texture_on = true;
+                    } else {
+                        self.requests.push(Request::LoadTexture);
+                    }
+                }
+            }
             Cmd::TextureLoad => self.requests.push(Request::LoadTexture),
             Cmd::TextureInvert => {
                 if let Some(t) = &mut self.texture {
@@ -3740,6 +3767,11 @@ impl Dp {
             Cmd::AnimBrushSettings => self.show_anim_form(FormKind::AnimBrushSettings),
             Cmd::AnimBrushUse => self.use_anim_brush(),
             Cmd::AnimBrushFree => self.free_anim_brush(),
+            Cmd::BrushToSpare => self.brush_to_spare(),
+            Cmd::FramePalette => self.show_anim_form(crate::forms::FormKind::FramePalette),
+            Cmd::FramePaletteInfo => self.show_frame_palette_info(),
+            Cmd::SwapSpareBrush => self.swap_spare_brush(),
+            Cmd::MorphToSpare => self.show_morph(),
             Cmd::LightTableOn => self.anim.lt.on = !self.anim.lt.on,
             Cmd::LightTableMerge => self.merge_lighttable(),
             Cmd::LightTableDim => self.anim.lt.dim = !self.anim.lt.dim,
