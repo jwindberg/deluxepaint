@@ -24,6 +24,7 @@ fn cmd(name: &str) -> Option<Cmd> {
         "coords" => Cmd::PrefCoords,
         "new640" => Cmd::New(1),
         "quit" => Cmd::Quit,
+        "move" => Cmd::Move,
         "clear" => Cmd::Clear,
         "new1920" => Cmd::New(5),
         "depth8" => Cmd::Depth(8),
@@ -116,6 +117,33 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             Some("setframes") => dp.set_frame_count(n(1) as usize),
             Some("loadanbr") => crate::files::load_anim_brush(&mut dp, std::path::Path::new(w[1])),
             Some("abpick") => dp.start_anim_pickup(n(1) as usize),
+            // The Move requester's settings: mv dist X Y Z, mv angle X Y Z,
+            // mv count N, mv slow OUT IN, mv cyclic 0|1, mv cometo 0|1,
+            // mv brush DIST ANGLE, mv record f|p|b, mv fade S E.
+            Some("mv") => {
+                let s = &mut dp.anim.mv.settings;
+                let f = |i: usize| w.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
+                match w.get(1).copied() {
+                    Some("dist") => s.spec.dist = [f(2), f(3), f(4)],
+                    Some("angle") => s.spec.angle = [f(2), f(3), f(4)],
+                    Some("count") => s.spec.count = f(2) as usize,
+                    Some("slow") => (s.spec.slow_out, s.spec.slow_in) = (f(2) as usize, f(3) as usize),
+                    Some("cyclic") => s.spec.cyclic = f(2) != 0.0,
+                    Some("cometo") => s.come_to = f(2) != 0.0,
+                    Some("brush") => (s.spec.dist_brush, s.spec.angle_brush) = (f(2) != 0.0, f(3) != 0.0),
+                    Some("fade") => s.fade = [f(2) as u8, f(3) as u8],
+                    Some("record") => {
+                        s.record = match w.get(2).copied() {
+                            Some("p") => crate::movereq::Record::InPlace,
+                            Some("b") => crate::movereq::Record::Backward,
+                            _ => crate::movereq::Record::Forward,
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some("movedraw") => dp.run_move(crate::movereq::Paint::Draw),
+            Some("movetrails") => dp.run_move(crate::movereq::Paint::Trails),
             Some("goframe") => dp.go_frame((n(1) - 1).max(0) as usize),
             Some("library") => println!("library: {:?}", crate::library::folder(w[1])),
             Some("loadpal") => crate::files::load_palette(&mut dp, std::path::Path::new(w[1])),

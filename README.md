@@ -116,6 +116,18 @@ BMP images load remapped to the current palette.
   a range or all of them. Anim ▸ Open and Save read and write IFF ANIM
   files (DeluxePaint's delta method 5); opening a picture with several
   frames loads it into the current frame.
+- **Move** (Anim ▸ Move…, `Shift+M`): moves and turns the brush through 3D
+  over the frames, from where it was last stamped. Distance (X, Y up, Z
+  away) and Angle, each along the screen's or the brush's own axes; Count,
+  Slow out and Slow in; Cyclic for moves that loop; Go from or Come to (the
+  move ends at the stamp); Record forward, in place or backward. Start and
+  End with Adjust… set key frames by dragging a wire frame (Ctrl+drag for
+  depth, the keypad to turn, Return to set), and Fade fades the brush
+  between them. Preview shows the move as a wire frame; Draw paints it,
+  Trails carries each frame on to the next, Fill paints the brush's whole
+  plane. Go Back returns to the last stamp, Zero clears the numbers, and
+  Load… and Save… read and write DeluxePaint V's Move files. Undo undoes
+  only the last frame's stamp.
 - **AnimBrushes**: Anim ▸ AnimBrush ▸ Pick Up takes the same box from
   several frames as the cels of one brush, which steps through them as you
   paint (Settings: forward, backward or ping-pong, the duration, the
@@ -189,7 +201,7 @@ BMP images load remapped to the current palette.
   lines, conics, curves and polygons, flood fill, brushes and their
   transforms (flip, rotate, stretch, shear, bend, remap), the paint modes,
   symmetry, fill types and gradients, color cycling, the palette and HSV,
-  picture resizing, and IFF ILBM and ANIM reading and writing. Unit tests
+  picture resizing, Move paths (`movement.rs`), and IFF ILBM and ANIM reading and writing. Unit tests
   are in `crates/engine/tests`; `cargo run -p dpaint-engine --example
   animinfo FILE` describes an ANIM file and `--example ilbminfo FILE...`
   an ILBM.
@@ -199,6 +211,7 @@ BMP images load remapped to the current palette.
   - `modes.rs`: the interaction-mode table
   - `draw.rs`: painting operations and XOR feedback
   - `panel.rs`: the control panel
+  - `movereq.rs`: the Move requester, its Preview and Adjust
   - `anim.rs`, `strip.rs`: animation frames, playing, the LightTable and
     AnimBrushes; the animation strip
   - `icons.rs`: the panel's pen and tool icons, small SVG drawings rendered

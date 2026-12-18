@@ -80,6 +80,8 @@ pub enum Requester {
     Message(String, String),
     /// An "Are you sure?" dialog (`confirm.rs`).
     Confirm(crate::confirm::ConfirmReq),
+    /// Anim ▸ Move (`movereq.rs`).
+    Move(Box<crate::movereq::MoveReq>),
 }
 
 /// The Make Stencil requester: the colors to protect.
@@ -413,6 +415,7 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
             button(s, "OK", at(SYM_OK), false, true);
         }
         Some(Requester::Confirm(c)) => crate::confirm::draw(s, dp, c),
+        Some(Requester::Move(m)) => crate::movereq::draw(s, dp, m),
         Some(Requester::Message(a, b)) => {
             let r = message_rect(dp, a, b);
             window(s, r, "DeluxePaint");
@@ -787,6 +790,7 @@ pub fn mouse(dp: &mut Dp, why: Why, _but: u8, x: i32, y: i32) {
                 _ => {}
             }
         }
+        Requester::Move(m) => keep = crate::movereq::mouse(dp, m, why, x, y),
         Requester::Confirm(c) => {
             if let Some(choice) = crate::confirm::mouse(dp, c, why, x, y) {
                 let after = c.after;
@@ -821,6 +825,13 @@ fn undo_palette(dp: &mut Dp, p: &mut PaletteReq) {
 
 /// Keys while a requester is open.
 pub fn key(dp: &mut Dp, k: &Key) {
+    if let Some(Requester::Move(_)) = &dp.requester {
+        let Some(Requester::Move(mut m)) = dp.requester.take() else { return };
+        if crate::movereq::key(dp, &mut m, k) {
+            dp.requester = Some(Requester::Move(m));
+        }
+        return;
+    }
     let Some(req) = dp.requester.as_mut() else {
         return;
     };
@@ -895,6 +906,7 @@ pub fn key(dp: &mut Dp, k: &Key) {
             Key::Esc => dp.requester = None,
             _ => {}
         },
+        Requester::Move(_) => {}
         Requester::Confirm(c) => {
             if let Some(choice) = crate::confirm::key(c, k) {
                 let after = c.after;

@@ -95,9 +95,10 @@ pub fn mouse(dp: &mut Dp, c: &mut ConfirmReq, why: Why, x: i32, y: i32) -> Optio
     match why {
         Why::Down => c.down = at,
         Why::Up => {
-            let d = c.down.take();
-            if d.is_some() && d == at {
-                return Some(c.buttons[d.unwrap()].1);
+            if let Some(d) = c.down.take()
+                && Some(d) == at
+            {
+                return Some(c.buttons[d].1);
             }
         }
         _ => {}

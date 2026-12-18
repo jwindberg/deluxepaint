@@ -511,6 +511,33 @@ pub fn handle(dp: &mut Dp, req: Request) -> bool {
                 }
             }
         }
+        Request::LoadMove => {
+            let start = library_file(None, "moves");
+            let mut d = rfd::FileDialog::new()
+                .set_title("Load Move")
+                .add_filter("Moves", &["move", "mov"])
+                .add_filter("All files", &["*"]);
+            if let Some(dir) = start.as_ref().and_then(|p| p.parent()) {
+                d = d.set_directory(dir);
+            }
+            if let Some(p) = d.pick_file() {
+                let spec = std::fs::read(&p).ok().and_then(|d| dpaint_engine::movement::read_move(&d));
+                match spec {
+                    Some(spec) => dp.load_move(spec),
+                    None => dp.message(" Not a Move file:", &file_name(&p)),
+                }
+            }
+        }
+        Request::SaveMove => {
+            if let Some(p) =
+                save_dialog_in("Save Move", None, "untitled.move", &["move"], Some("moves"))
+            {
+                let data = dpaint_engine::movement::write_move(&dp.anim.mv.settings.spec);
+                if std::fs::write(&p, data).is_err() {
+                    dp.message(" Couldn't Save to file:", &file_name(&p));
+                }
+            }
+        }
         Request::Quit => return true,
     }
     false

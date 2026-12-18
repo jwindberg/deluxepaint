@@ -152,6 +152,8 @@ pub enum Request {
     SaveAnimBrush,
     /// Save (the animation, if there are frames), then go on.
     SaveThen(crate::confirm::After),
+    LoadMove,
+    SaveMove,
     Quit,
 }
 
@@ -1426,6 +1428,9 @@ impl Dp {
             p[..np].copy_from_slice(&set);
             self.paint_op(op, &p);
         }
+        if op == Op::Splat {
+            self.note_stamp(self.pnts[M]);
+        }
         self.cyc_paint_step();
         self.after_stamp();
     }
@@ -1442,7 +1447,7 @@ impl Dp {
     }
 
     /// Paints `op` once into the picture.
-    fn paint_op(&mut self, op: Op, p: &Pts) {
+    pub(crate) fn paint_op(&mut self, op: Op, p: &Pts) {
         if self.stencil_painting {
             self.paint_stencil_op(op, p);
             return;
@@ -3244,6 +3249,10 @@ impl Dp {
     // ------------------------------------------------------------------
 
     pub fn key(&mut self, k: Key) {
+        if self.move_showing() {
+            self.move_key(k);
+            return;
+        }
         if self.pending_fill.is_some() && k == Key::Esc {
             self.cancel_fill();
             return;
@@ -3380,6 +3389,7 @@ impl Dp {
                 'H' => self.dubl(),
                 'K' => self.guarded(After::Clear),
                 'm' => self.toggle_mag(),
+                'M' => self.show_move(),
                 'n' => self.center_point(mx, my),
                 'p' => self.show_palette(),
                 'q' => self.new_imode(IMode::Curve1),
@@ -3417,6 +3427,7 @@ impl Dp {
     pub fn tick(&mut self) {
         self.cycle_tick();
         self.play_tick();
+        self.move_tick();
         if self.down && self.every_time && self.capture == Some(Capture::Pane(self.cur_pane)) {
             // The airbrush sprays while held still (`LOOPED` events).
             for _ in 0..3 {
@@ -3495,6 +3506,7 @@ impl Dp {
             Cmd::PerspSettings => self.show_persp_settings(),
             Cmd::CanvasSize => self.show_canvas_size(),
             Cmd::AnimLoad => self.guarded(After::OpenAnim),
+            Cmd::Move => self.show_move(),
             Cmd::AnimSave => self.requests.push(Request::SaveAnim),
             Cmd::FrameCount => self.show_anim_form(FormKind::FrameCount),
             Cmd::AddFrames => self.show_anim_form(FormKind::AddFrames),

@@ -50,6 +50,7 @@ pub enum Cmd {
     ScalePicture,
     AnimLoad,
     AnimSave,
+    Move,
     LoadPalette,
     SavePalette,
     FrameCount,
@@ -391,6 +392,7 @@ pub fn build() -> Vec<Menu> {
             items: vec![
                 it("Open…", "", Cmd::AnimLoad),
                 it("Save…", "", Cmd::AnimSave),
+                sep(it("Move…", "Shift+M", Cmd::Move)),
                 sep(sub(
                     "Frames",
                     vec![

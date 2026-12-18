@@ -315,6 +315,10 @@ fn status_bar(s: &mut Screen, dp: &Dp) {
     let base = r.y + (STATUS_H + crate::text::ASCENT) / 2 - 1;
     let mode = dpaint_engine::PaintMode::from_index(dp.user_mode).name();
     let mut x = 10;
+    if let Some(h) = dp.move_hint() {
+        s.text(h, x, base, TEXT);
+        return;
+    }
     x += s.text(&format!("Mode: {mode}"), x, base, TEXT) + 24;
     if dp.n_frames() > 1 {
         let f = format!("Frame {} / {}", dp.anim.cur + 1, dp.n_frames());
@@ -505,9 +509,10 @@ pub fn compose(dp: &Dp, s: &mut Screen) {
     s.clear();
     let mut disp = dp.canvas.clone();
     let show_fb = dp.inside && dp.requester.is_none() && !dp.menu.open && !dp.busy;
-    if show_fb {
+    if show_fb && !dp.move_showing() {
         feedback(dp, &mut disp);
     }
+    crate::movereq::overlay(dp, &mut disp);
     // The picture in its view, on a dark workspace.
     let mp = dp.main_pane();
     s.fill_rect(dp.main_box(), WORKSPACE);

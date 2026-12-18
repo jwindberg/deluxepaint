@@ -16,6 +16,7 @@ mod forms;
 mod icons;
 mod input;
 mod menus;
+mod movereq;
 mod modes;
 mod panel;
 mod render;
@@ -465,7 +466,12 @@ impl ApplicationHandler for App {
         if now >= self.next_tick {
             self.dp.tick();
             self.next_tick = now + TICK;
-            if self.dp.cycling || self.dp.down || self.dp.text.active || self.dp.playing() {
+            if self.dp.cycling
+                || self.dp.down
+                || self.dp.text.active
+                || self.dp.playing()
+                || self.dp.move_showing()
+            {
                 self.request_redraw();
             }
         }

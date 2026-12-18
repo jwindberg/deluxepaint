@@ -34,6 +34,12 @@ fn down(dp: &mut Dp, but: u8, x: i32, y: i32) {
     if dp.capture.is_some() {
         return; // the other button is already down
     }
+    if dp.move_showing() {
+        // The Move requester's Preview or Adjust.
+        dp.capture = Some(Capture::Nothing);
+        dp.move_mouse(Why::Down, x, y);
+        return;
+    }
     if dp.requester.is_some() {
         dp.capture = Some(Capture::Requester);
         requesters::mouse(dp, Why::Down, but, x, y);
@@ -148,6 +154,12 @@ fn down(dp: &mut Dp, but: u8, x: i32, y: i32) {
 }
 
 fn moved(dp: &mut Dp, but: u8, x: i32, y: i32) {
+    if dp.move_showing() {
+        if dp.capture.is_some() {
+            dp.move_mouse(Why::Moved, x, y);
+        }
+        return;
+    }
     match dp.capture {
         Some(Capture::Requester) => requesters::mouse(dp, Why::Moved, but, x, y),
         Some(Capture::Menu) => track_menu(dp, x, y),
@@ -180,6 +192,10 @@ fn moved(dp: &mut Dp, but: u8, x: i32, y: i32) {
 
 fn up(dp: &mut Dp, but: u8, x: i32, y: i32) {
     let Some(cap) = dp.capture.take() else { return };
+    if dp.move_showing() {
+        dp.move_mouse(Why::Up, x, y);
+        return;
+    }
     match cap {
         Capture::Requester => requesters::mouse(dp, Why::Up, but, x, y),
         Capture::Menu => {

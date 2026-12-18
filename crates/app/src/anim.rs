@@ -158,6 +158,8 @@ pub struct AnimState {
     /// The strip's button (or, None, its slider) held down, and the
     /// mouse button.
     pub strip_down: Option<(Option<crate::strip::Btn>, u8)>,
+    /// Anim ▸ Move.
+    pub mv: crate::movereq::MoveState,
 }
 
 impl Default for AnimState {
@@ -178,6 +180,7 @@ impl Default for AnimState {
             path: None,
             brush_path: None,
             strip_down: None,
+            mv: Default::default(),
         }
     }
 }
@@ -438,13 +441,18 @@ impl Dp {
 
     /// After each stamp: with Alt held at the button press, on to the
     /// next frame; an AnimBrush on to its next cel.
-    pub fn after_stamp(&mut self) {
+    /// An AnimBrush on to its next cel when a stamp has used this one.
+    pub fn step_anim_brush(&mut self) {
         if self.anim.brush_on && self.pen == dpaint_engine::brush::USER_BRUSH {
             let changed = self.anim.brush.as_mut().is_some_and(|a| a.stamped());
             if changed {
                 self.load_cel();
             }
         }
+    }
+
+    pub fn after_stamp(&mut self) {
+        self.step_anim_brush();
         if self.anim.animpaint && self.down && self.n_frames() > 1 {
             self.next_frame();
         }
