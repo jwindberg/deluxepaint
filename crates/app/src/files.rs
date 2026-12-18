@@ -260,9 +260,8 @@ fn losses(dp: &Dp, fmt: Format, anim: bool) -> Vec<&'static str> {
         if matches!(fmt, Format::Gif | Format::Pcx | Format::Pbm) || (anim && fmt == Format::Iff) {
             v.push("full color: the format holds 256 colors, so it gets the best 256");
         }
-        if fmt == Format::Jpeg {
-            v.push("exact colors: JPEG approximates them");
-        }
+        // JPEG compresses a photo slightly each save (at quality 92), as in
+        // every photo editor: nothing to warn about.
         return v;
     }
     if matches!(fmt, Format::Iff | Format::Pbm) {
