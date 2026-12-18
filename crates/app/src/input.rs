@@ -39,6 +39,14 @@ fn down(dp: &mut Dp, but: u8, x: i32, y: i32) {
     if dp.capture.is_some() {
         return; // the other button is already down
     }
+    if but == 4 {
+        // The middle button drags the view, whatever else is going on.
+        match dp.pane_at(x, y) {
+            Some(pane) if dp.requester.is_none() && !dp.menu.open => dp.pan_start(pane, x, y),
+            _ => dp.capture = Some(Capture::Nothing),
+        }
+        return;
+    }
     if dp.move_showing() {
         // The Move requester's Preview or Adjust.
         dp.capture = Some(Capture::Nothing);
@@ -158,6 +166,12 @@ fn down(dp: &mut Dp, but: u8, x: i32, y: i32) {
         dp.capture = Some(Capture::Scroll { vertical, grab });
         return;
     }
+    if let Some(pane) = dp.pane_at(x, y)
+        && dp.pan_ready()
+    {
+        dp.pan_start(pane, x, y);
+        return;
+    }
     if let Some(pane) = dp.pane_at(x, y) {
         dp.capture = Some(Capture::Pane(pane));
         dp.pane_mouse(pane, Why::Down, but, x, y);
@@ -182,6 +196,7 @@ fn moved(dp: &mut Dp, but: u8, x: i32, y: i32) {
         }
         Some(Capture::Strip) => strip::mouse_moved(dp, x),
         Some(Capture::Mixer) => dp.mixer_mouse(Why::Moved, but, x, y),
+        Some(Capture::Pan) => dp.pan_move(x, y),
         Some(Capture::Panel) | Some(Capture::Nothing) => {}
         None => {
             let g = menus::geometry(&dp.menus);
@@ -190,10 +205,17 @@ fn moved(dp: &mut Dp, but: u8, x: i32, y: i32) {
                 track_menu(dp, x, y);
             } else if dp.pending_fill.is_some() {
                 dp.pending_move(x, y);
+            } else if let Some(crate::requesters::Requester::Popup(p)) = dp.requester.as_mut() {
+                crate::popup::hover(p, x, y);
             } else if dp.requester.is_some() {
             } else if on_scrollbar(dp, x, y)
                 || dp.mixer_up() && dp.mixer.as_ref().is_some_and(|m| m.rect().contains(x, y))
             {
+                if dp.inside {
+                    dp.leave_w();
+                }
+            } else if dp.pan_ready() {
+                // The Hand: no brush shown.
                 if dp.inside {
                     dp.leave_w();
                 }
@@ -227,6 +249,7 @@ fn up(dp: &mut Dp, but: u8, x: i32, y: i32) {
         Capture::Strip => strip::mouse_up(dp, x, y),
         Capture::Mixer => dp.mixer_mouse(Why::Up, but, x, y),
         Capture::Pane(p) => dp.pane_mouse(p, Why::Up, but, x, y),
+        Capture::Pan => dp.pan_end(),
         Capture::Scroll { .. } | Capture::Nothing => {}
     }
 }

@@ -77,6 +77,8 @@ pub enum Requester {
     Font(Box<crate::fontreq::FontReq>),
     /// File ▸ New… (`newreq.rs`).
     New(Box<crate::newreq::NewReq>),
+    /// A small menu at the pointer (`popup.rs`).
+    Popup(Box<crate::popup::Popup>),
 }
 
 /// The Make Stencil requester: the colors to protect.
@@ -398,6 +400,7 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
         Some(Requester::Camera(c)) => crate::camera::draw(s, c),
         Some(Requester::Font(f)) => crate::fontreq::draw(s, dp, f),
         Some(Requester::New(q)) => crate::newreq::draw(s, q),
+        Some(Requester::Popup(p)) => crate::popup::draw(s, p),
         Some(Requester::Message(a, b)) => {
             let r = message_rect(dp, a, b);
             window(s, r, "DeluxePaint");
@@ -537,6 +540,7 @@ pub fn mouse(dp: &mut Dp, why: Why, but: u8, x: i32, y: i32) {
         Requester::Move(m) => keep = crate::movereq::mouse(dp, m, why, x, y),
         Requester::Camera(c) => keep = crate::camera::mouse(dp, c, why, x, y),
         Requester::Font(f) => keep = crate::fontreq::mouse(dp, f, why, x, y),
+        Requester::Popup(p) => keep = crate::popup::mouse(dp, p, why, x, y),
         Requester::New(q) => match crate::newreq::mouse(q, why, x, y) {
             crate::newreq::Outcome::Open => {}
             crate::newreq::Outcome::Cancel => keep = false,
@@ -652,6 +656,11 @@ pub fn key(dp: &mut Dp, k: &Key) {
             Key::Esc => dp.requester = None,
             _ => {}
         },
+        Requester::Popup(_) => {
+            if *k == Key::Esc {
+                dp.requester = None;
+            }
+        }
         Requester::Move(_) | Requester::Camera(_) | Requester::Font(_) | Requester::New(_) => {}
         Requester::Confirm(c) => {
             if let Some(choice) = crate::confirm::key(c, k) {

@@ -278,6 +278,9 @@ pub enum Pointer {
     Wait,
     Move,
     Hidden,
+    /// Over a view that a drag would move, and moving it.
+    Grab,
+    Grabbing,
 }
 
 pub fn pointer(dp: &Dp) -> Pointer {
@@ -285,6 +288,9 @@ pub fn pointer(dp: &Dp) -> Pointer {
         return Pointer::Wait;
     }
     let (x, y) = dp.pointer;
+    if dp.capture == Some(Capture::Pan) {
+        return Pointer::Grabbing;
+    }
     let pane_capture = matches!(dp.capture, Some(Capture::Pane(_)));
     let in_pane = dp.requester.is_none()
         && !dp.menu.open
@@ -292,6 +298,9 @@ pub fn pointer(dp: &Dp) -> Pointer {
         && (pane_capture || (dp.pane_at(x, y).is_some() && !crate::input::on_scrollbar(dp, x, y)));
     if !in_pane {
         return Pointer::Arrow;
+    }
+    if dp.pan_ready() && !pane_capture {
+        return Pointer::Grab;
     }
     let paint = if dp.paint_curs_on {
         Pointer::Cross

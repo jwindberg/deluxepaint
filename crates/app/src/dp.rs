@@ -116,6 +116,8 @@ pub enum Capture {
     Requester,
     /// The Color Mixer.
     Mixer,
+    /// Dragging the view (`pan.rs`).
+    Pan,
     Nothing,
 }
 
@@ -248,8 +250,20 @@ pub struct Dp {
     /// The last pen that wasn't a picked-up brush: what Esc goes back to.
     last_pen: i32,
     /// Where the brush was last picked up, and the picture's size then
-    /// (Picture ▸ Crop to Brush).
+    /// (Picture ▸ Crop to Brush), and which pixels it took (Edit ▸
+    /// Delete, Cut).
     pick_rect: Option<(Rect, (i32, i32))>,
+    pick_mask: Vec<bool>,
+    /// Panning (`pan.rs`): Space held, the Hand tool, a drag under way.
+    pub space_down: bool,
+    pub hand_tool: bool,
+    pub pan: Option<crate::pan::PanDrag>,
+    /// The Eraser tool: freehand with the buttons' colors swapped.
+    pub eraser: bool,
+    /// The last tool button clicked and when (double-clicks).
+    pub last_tool_click: Option<(i32, u32)>,
+    /// A trackpad pinch not yet a whole zoom step.
+    pub pinch: f64,
     pub pen_brush: Brush,
     pub brush: Option<Brush>,
     pub orig_brush: Option<Brush>,
@@ -522,6 +536,13 @@ impl Dp {
             pen: 0,
             last_pen: 0,
             pick_rect: None,
+            pick_mask: Vec::new(),
+            space_down: false,
+            hand_tool: false,
+            pan: None,
+            eraser: false,
+            last_tool_click: None,
+            pinch: 0.0,
             tip: None,
             ticks: 0,
             pen_brush: Brush::one_bit(),
@@ -1122,6 +1143,7 @@ impl Dp {
             (self.translucent_on, self.stencil_colors.is_some() || self.stencil_rgb.is_some());
         let persp_on = self.persp_on;
         let can_crop = self.crop_rect().is_some();
+        let can_delete = self.can_delete();
         let (mag_on, pixel_grid) = (self.mag_on, self.pixel_grid);
         let anim_panel = self.anim.panel;
         let dither = self.dither;
@@ -1180,6 +1202,7 @@ impl Dp {
             Some(Cmd::Redo) => item.enabled = can_redo,
             Some(Cmd::StencilRemake) => item.enabled = colors_made,
             Some(Cmd::CropToBrush) => item.enabled = can_crop,
+            Some(Cmd::Delete | Cmd::Cut) => item.enabled = can_delete,
             Some(Cmd::StencilReverse) | Some(Cmd::StencilFree) => item.enabled = fx.0,
             Some(Cmd::StencilOn) => {
                 item.enabled = fx.0;
@@ -2450,6 +2473,10 @@ impl Dp {
     /// Changes mode (`NewIMode`).
     pub fn new_imode(&mut self, im: IMode) {
         self.every_time = false;
+        self.hand_tool = false;
+        if !matches!(im, IMode::Draw | IMode::Null) {
+            self.eraser = false;
+        }
         if im != IMode::SelBrush
             && let Some((_, prev)) = self.anim.pick.take()
         {
@@ -2534,6 +2561,48 @@ impl Dp {
         if self.pen == USER_BRUSH {
             self.cp_chg_pen(self.last_pen);
         }
+    }
+
+    /// Whether Edit ▸ Delete and Cut have something: a brush in hand,
+    /// picked up from this picture at its size.
+    fn can_delete(&self) -> bool {
+        self.pen == USER_BRUSH && self.crop_rect().is_some()
+    }
+
+    /// Edit ▸ Delete (Delete or Backspace): where the brush in hand was
+    /// picked up becomes background (what the stencil or a fixed
+    /// background protects stays). The brush stays in hand.
+    pub fn delete_picked(&mut self) {
+        if !self.can_delete() {
+            return;
+        }
+        let Some(r) = self.crop_rect() else { return };
+        self.undo_save();
+        let bg = self.ps.bg;
+        let stencil = self.stencil.clone().filter(|_| self.stencil_on);
+        let fixed = self.fixed_bg.clone().filter(|f| f.w == self.canvas.w && f.h == self.canvas.h);
+        for y in 0..r.h {
+            for x in 0..r.w {
+                if !self.pick_mask.get((y * r.w + x) as usize).copied().unwrap_or(false) {
+                    continue;
+                }
+                let (px, py) = (r.x + x, r.y + y);
+                if stencil.as_ref().is_some_and(|s| s.in_bounds(px, py) && s.get(px, py) != 0) {
+                    continue;
+                }
+                let c = fixed.as_ref().map_or(bg, |f| f.get(px, py));
+                self.canvas.set(px, py, c);
+            }
+        }
+    }
+
+    /// Edit ▸ Select All (Ctrl+A): the whole picture as the brush.
+    pub fn select_all(&mut self) {
+        self.abort_imode();
+        let (w, h) = (self.canvas.w, self.canvas.h);
+        let spans: Vec<Span> = (0..h).map(|y| (0, y, w)).collect();
+        self.butwas = 1;
+        self.pick_up_spans(&spans);
     }
 
     /// Esc, as modern programs use it: stops playing; else gives up what
@@ -2635,6 +2704,11 @@ impl Dp {
 
     /// The mouse in the painting window (`mainMproc`).
     pub fn pane_mouse(&mut self, pane: Pane, why: Why, but: u8, x: i32, y: i32) {
+        // The Eraser paints the background with the left button.
+        let but = match but {
+            1 | 2 if self.eraser && self.imode == IMode::Draw => 3 - but,
+            b => b,
+        };
         let (mut nx, mut ny) = self.to_canvas(pane, x, y);
         self.button = but;
         self.cur_pane = pane;
@@ -2986,6 +3060,15 @@ impl Dp {
         if let Some(r) = filltype::spans_bounds(spans).and_then(|r| r.intersect(&self.canvas.bounds())) {
             self.mask_picked_brush(&mut b, (r.x, r.y));
             self.pick_rect = Some((r, (self.canvas.w, self.canvas.h)));
+            let mut m = vec![false; (r.w * r.h) as usize];
+            for &(x, y, w) in spans {
+                for xx in x.max(r.x)..(x + w).min(r.right()) {
+                    if y >= r.y && y < r.bottom() {
+                        m[((y - r.y) * r.w + xx - r.x) as usize] = true;
+                    }
+                }
+            }
+            self.pick_mask = m;
         }
         if self.butwas == 2 {
             let bg = self.ps.bg;
@@ -3034,6 +3117,7 @@ impl Dp {
         let mut b = Brush::from_bitmap(&self.canvas, bx, self.ps.bg, 0, 0);
         self.mask_picked_brush(&mut b, (bx.x, bx.y));
         self.pick_rect = Some((bx, (self.canvas.w, self.canvas.h)));
+        self.pick_mask = vec![true; (bx.w * bx.h) as usize];
         if self.butwas == 2 {
             // Picking up with the right button leaves background behind.
             let clip = self.clip();
@@ -3731,6 +3815,8 @@ impl Dp {
                     'z' => self.command(Cmd::Undo),
                     'y' => self.command(Cmd::Redo),
                     'c' => self.command(Cmd::Copy),
+                    'x' => self.command(Cmd::Cut),
+                    'a' => self.command(Cmd::SelectAll),
                     'v' => self.command(Cmd::Paste),
                     'p' if self.shift && cfg!(target_os = "macos") => self.command(Cmd::PageSetup),
                     'p' => self.command(Cmd::Print),
@@ -3803,7 +3889,7 @@ impl Dp {
                 '}' => self.inc_bg(1),
                 '/' => self.sym.on = !self.sym.on,
                 ' ' if self.playing() => self.stop_play(),
-                ' ' => self.abort_imode(),
+                ' ' => self.space_pressed(),
                 ',' => self.new_imode(IMode::ReadPix),
                 'j' => self.swap_spare(),
                 'a' => self.new_imode(IMode::AirBrush),
@@ -3816,8 +3902,12 @@ impl Dp {
                 'B' => self.user_br(),
                 'c' => self.new_imode(IMode::Circ),
                 'C' => self.new_imode(IMode::FCirc),
-                'd' => self.new_imode(IMode::Draw),
+                'd' => {
+                    self.eraser = false;
+                    self.new_imode(IMode::Draw);
+                }
                 'D' => {
+                    self.eraser = false;
                     self.cp_chg_pen(0);
                     self.new_imode(IMode::Draw);
                 }
@@ -3861,6 +3951,9 @@ impl Dp {
             Key::Up => self.mw_scroll(0, self.fmt.py(8)),
             Key::Down => self.mw_scroll(0, -self.fmt.py(8)),
             Key::Esc => self.escape(),
+            // Enter finishes a polygon or lasso, as Space does.
+            Key::Return if self.half_done() => self.abort_imode(),
+            Key::Delete | Key::Backspace => self.command(Cmd::Delete),
             _ => {}
         }
         self.sync_menus();
@@ -3999,6 +4092,14 @@ impl Dp {
             Cmd::PerspSettings => self.show_persp_settings(),
             Cmd::CanvasSize => self.show_canvas_size(),
             Cmd::CropToBrush => self.crop_to_brush(),
+            Cmd::Delete => self.delete_picked(),
+            Cmd::Cut => {
+                if self.can_delete() {
+                    self.copy_to_clipboard();
+                    self.delete_picked();
+                }
+            }
+            Cmd::SelectAll => self.select_all(),
             Cmd::AnimLoad => self.guarded(After::OpenAnim),
             Cmd::Move => self.show_move(),
             Cmd::CameraMove => self.show_camera(),
@@ -4418,6 +4519,7 @@ pub enum Key {
     Esc,
     Return,
     Backspace,
+    Delete,
     Left,
     Right,
     Up,

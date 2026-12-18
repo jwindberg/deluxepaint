@@ -304,11 +304,12 @@ press `.` to put a brush down). Done so far:
 - Picture ▸ Crop to Brush: crop to where the brush was picked up.
 - Edit ▸ Clear Picture showed `K`; its key is Shift+K.
 
-Candidates, waiting for the user's choice (recommendation first):
+The user took every recommendation (2026-12-18); all done:
 
-1. Panning: hold Space and drag, or drag with the middle button, as in
-   GIMP, Krita and Photoshop. Space now finishes a polygon or lasso;
-   Enter would do that instead (a tap of Space still would).
+1. Panning (`pan.rs`): a Hand tool (the panel grew a row, with the
+   Eraser), Space held and dragged, or the middle button, as in GIMP,
+   Krita and Photoshop. Space still finishes a polygon or lasso when one
+   is half done, and Enter does too.
 2. Selection keys on a picked-up brush: Delete clears where it came from
    to the background, Ctrl+X cuts it (copy, then clear), Ctrl+A picks
    up the whole picture. The brush stays a brush (DeluxePaint's core).
@@ -317,9 +318,9 @@ Candidates, waiting for the user's choice (recommendation first):
    with the right button.
 5. The Brush Selector's shape (Rectangle, Lasso, Magic Wand) shown on
    its icon, and chosen from a small menu on right-click instead of
-   clicking the tool again.
-6. Pinch to zoom on trackpads.
-7. Keep DeluxePaint's letter keys (`[` `]` colours, `-` `=` brush size,
+   clicking the tool again (which still works).
+6. Pinch to zoom on trackpads (winit's `PinchGesture`, sent on Macs).
+7. Kept: DeluxePaint's letter keys (`[` `]` colours, `-` `=` brush size,
    `x` flip, `,` eyedropper) rather than Photoshop's (`[` `]` size, `x`
    swap colours, Alt+click eyedropper): they collide, and the tooltips
    and menus now show them.

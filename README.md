@@ -36,10 +36,19 @@ being added, following the DeluxePaint V manual
 - Brush pickup by rectangle, lasso (click corners or drag freehand; close it
   at its start or with Space) or magic wand (the connected area that isn't
   background, or with Ctrl only that color). Choose the Brush Selector again,
-  or press `b` while it's active, to go to the next pickup shape. The right
+  or press `b` while it's active, to go to the next pickup shape, or
+  right-click it for a menu of the shapes (its icon shows which). The right
   button cuts instead of copying. What you pick up is your brush: click to
-  stamp it, Esc to put it down (Shift+B takes it up again), or Picture ▸
-  Crop to Brush to crop the picture to where it came from.
+  stamp it, Esc to put it down (Shift+B takes it up again), Delete to
+  clear where it came from, Ctrl+X to cut it (copy, then clear), or
+  Picture ▸ Crop to Brush to crop the picture to where it came from.
+  Ctrl+A (Edit ▸ Select All) picks up the whole picture.
+- Moving around: drag with the Hand tool, hold Space and drag, or drag
+  with the middle button; the wheel scrolls, Ctrl+wheel or a trackpad
+  pinch zooms. Space (or Enter) still finishes a polygon or lasso.
+- The Eraser paints the background color with the brush (as the right
+  button does with the other tools). Double-click a tool to open its
+  settings, as the right button does.
 - Tooltips: rest the pointer on a tool, pen, color or animation button to
   see its name, shortcut and what the right button does.
 - Settings dialogs: Spacing (right-click the line, curve or an outline
@@ -361,7 +370,10 @@ A picture named on the command line is opened at start.
     MODES.C, PRISM.C, CHPROC.C)
   - `modes.rs`: the interaction-mode table
   - `draw.rs`: painting operations and XOR feedback
-  - `panel.rs`: the control panel
+  - `panel.rs`: the control panel; `tips.rs` its tooltips; `popup.rs` the
+    Brush Selector's menu
+  - `pan.rs`: dragging the view (Hand, Space, the middle button)
+  - `newreq.rs`: File ▸ New…
   - `movereq.rs`: the Move requester, its Preview and Adjust
   - `camera.rs`: Camera Move
   - `anim.rs`, `strip.rs`: animation frames, playing, the LightTable and

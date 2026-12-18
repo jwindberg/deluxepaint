@@ -57,7 +57,7 @@ pub const WIDTH: i32 = 60;
 /// The width of its contents.
 const INNER: i32 = 50;
 
-const N_ACT_BUTS: i32 = 18;
+const N_ACT_BUTS: i32 = 20;
 const ACT_NPL: i32 = 2;
 
 /// The panel's layout for the current format and title bar.
@@ -85,7 +85,7 @@ pub fn layout(dp: &Dp) -> Layout {
     let mb = dp.main_box();
     let top = mb.y + 6;
     let pen_h = f.py(40);
-    let act_h = f.py(216);
+    let act_h = f.py(240);
     let cdsp_h = f.py(24);
     let depth = f.depth as usize;
     let col_rows = [1, 2, 4, 4, 8, 8, 16, 16, 32][depth];
@@ -246,7 +246,25 @@ pub fn mouse_up(dp: &mut Dp) {
                 }
             }
         }
-        Part::Tools => act_button(dp, but, n),
+        Part::Tools => {
+            // A double-click on a tool with settings opens them, as the
+            // right button does.
+            let double = but == 1
+                && matches!(n, 2..=9 | 11..=13)
+                && dp.last_tool_click.is_some_and(|(t, at)| t == n && dp.ticks.wrapping_sub(at) <= DOUBLE_TICKS);
+            dp.last_tool_click = (but == 1 && !double).then_some((n, dp.ticks));
+            if double {
+                match n {
+                    // Grid and Symmetry: the first click switched them;
+                    // leave them as it did.
+                    12 => dp.show_grid(),
+                    13 => dp.do_sym_req(),
+                    _ => act_button(dp, 2, n),
+                }
+            } else {
+                act_button(dp, but, n)
+            }
+        }
         Part::ColorDisplay => {
             if but == 2 {
                 dp.show_mixer();
@@ -259,12 +277,18 @@ pub fn mouse_up(dp: &mut Dp) {
     dp.sync_menus();
 }
 
+/// The most ticks between a double-click's clicks (about 0.4 s).
+const DOUBLE_TICKS: u32 = 24;
+
 /// What a tool button does (`ActButton`).
 fn act_button(dp: &mut Dp, but: u8, i: i32) {
     let left = dp.cp_lside;
     match i {
         0 => dp.new_imode(IMode::Shade),
-        1 => dp.new_imode(IMode::Draw),
+        1 => {
+            dp.eraser = false;
+            dp.new_imode(IMode::Draw);
+        }
         2 => {
             dp.new_imode(IMode::Vect);
             if but == 2 {
@@ -306,13 +330,15 @@ fn act_button(dp: &mut Dp, but: u8, i: i32) {
         7 => dp.new_but_imode(if left { IMode::Circ } else { IMode::FCirc }, but),
         8 => dp.new_but_imode(if left { IMode::Oval } else { IMode::FOval }, but),
         9 => dp.new_but_imode(if left { IMode::Poly } else { IMode::FPoly }, but),
-        10 => {
-            if but == 1 {
-                dp.choose_sel_brush()
-            } else {
-                dp.user_br()
-            }
+        // The right button: a menu of the pickup shapes and the last
+        // brush.
+        10 if but == 2 => {
+            let at = layout(dp).act_box(10);
+            dp.requester = Some(crate::requesters::Requester::Popup(Box::new(
+                crate::popup::Popup::brush_selector(dp, at),
+            )));
         }
+        10 => dp.choose_sel_brush(),
         11 => {
             dp.new_imode(IMode::Text1);
             // The right button: the Choose Font dialog (DeluxePaint V).
@@ -345,6 +371,8 @@ fn act_button(dp: &mut Dp, but: u8, i: i32) {
             dp.show_anim_form(crate::forms::FormKind::ClearFrames)
         }
         17 => dp.guarded(crate::confirm::After::Clear),
+        18 => dp.choose_eraser(),
+        19 => dp.choose_hand(),
         _ => {}
     }
 }
@@ -401,7 +429,11 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
         act
     };
     let mut lit: Vec<u8> = Vec::new();
-    if act != MAG_ACT {
+    if dp.hand_tool {
+        lit.push(19);
+    } else if dp.eraser && dp.imode == IMode::Draw {
+        lit.push(18);
+    } else if act != MAG_ACT {
         lit.push(BUT_FOR_ACT[act as usize]);
     }
     if dp.grid_on {
@@ -448,6 +480,9 @@ pub fn draw(s: &mut Screen, dp: &Dp) {
             if i == 15 {
                 // The magnifier's zoom: in, or out while Shift is held.
                 icons::zoom(!dp.shift, c)
+            } else if i == 10 {
+                // The Brush Selector shows its pickup shape.
+                icons::selector(dp.pickup, c)
             } else {
                 icons::tool(i as usize, c)
             }

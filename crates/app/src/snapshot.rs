@@ -43,6 +43,8 @@ fn cmd(name: &str) -> Option<Cmd> {
         "new640" => Cmd::New(1),
         "newdialog" => Cmd::NewPicture,
         "crop" => Cmd::CropToBrush,
+        "selectall" => Cmd::SelectAll,
+        "cut" => Cmd::Cut,
         "quit" => Cmd::Quit,
         "move" => Cmd::Move,
         "camera" => Cmd::CameraMove,
@@ -179,6 +181,8 @@ pub fn run(out: &str, script: &str, size: (i32, i32)) {
             Some("return") => dp.key(Key::Return),
             Some("esc") => dp.key(Key::Esc),
             Some("tab") => dp.key(Key::Tab),
+            Some("delete") => dp.key(Key::Delete),
+            Some("spaceup") => dp.space_released(),
             // The pointer resting on a control: its tooltip.
             Some("hover") => {
                 input::mouse(&mut dp, Why::Moved, 0, n(1), n(2));

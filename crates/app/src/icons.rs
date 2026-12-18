@@ -257,6 +257,18 @@ pub fn tool(i: usize, c: &str) -> String {
         ),
         // Magnifier.
         14 => stroke(c, "<circle cx='10.5' cy='10.5' r='6'/><path d='M15 15l5 5'/>"),
+        // Eraser: a block tilted on its edge, and the line it leaves.
+        18 => stroke(
+            c,
+            "<path d='M14.2 3.8l6 6a1.4 1.4 0 0 1 0 2L12 20H7.5l-3.7-3.7a1.4 1.4 0 0 1 0-2L12.2 3.8a1.4 1.4 0 0 1 2 0z'/>\
+             <path d='M8.2 9.8l6 6M12 20h8.5'/>",
+        ),
+        // Hand: an open palm.
+        19 => stroke(
+            c,
+            "<path d='M8 12.5V5.5a1.5 1.5 0 0 1 3 0V11M11 10.5V4a1.5 1.5 0 0 1 3 0v6.5M14 10.5V5.5a1.5 1.5 0 0 1 3 0V13\
+             M17 9.5a1.5 1.5 0 0 1 3 0V15c0 3.6-2.6 6-6 6h-1.4c-2 0-3.3-.8-4.5-2.2L4.6 14.6a1.5 1.5 0 0 1 2.2-2L8 13.8'/>",
+        ),
         // Undo.
         16 => stroke(c, "<path d='M9 13.5L4.5 9L9 4.5'/><path d='M4.5 9h10a5 5 0 0 1 0 10H11'/>"),
         // Clear: a trash can.
@@ -266,6 +278,25 @@ pub fn tool(i: usize, c: &str) -> String {
         ),
     };
     doc(&body)
+}
+
+/// The Brush Selector's icon for its pickup shape: a marquee, a lasso or
+/// a magic wand.
+pub fn selector(p: crate::dp::Pickup, c: &str) -> String {
+    use crate::dp::Pickup;
+    match p {
+        Pickup::Rect => tool(10, c),
+        Pickup::Lasso => doc(&format!(
+            "<path d='M12 4.5c4.7 0 8 2.3 8 5.2s-3.3 5.1-8 5.1-8-2.3-8-5.1 3.3-5.2 8-5.2z' fill='none' stroke='{c}' \
+             stroke-width='1.8' stroke-dasharray='3 2.2' stroke-linecap='round'/>\
+             <path d='M7.5 14c-1 1.6-.6 3.2 1 3.8s1.8 1.8 1 3.2' fill='none' stroke='{c}' stroke-width='1.6' stroke-linecap='round'/>"
+        )),
+        Pickup::Wand => doc(&format!(
+            "{}{}",
+            stroke(c, "<path d='M4 20L14 10'/><path d='M17 3.5v3M17 10.5v3M13.5 7h-3M23.5 7h-3M14.6 4.6l1.4 1.4M19.4 4.6L18 6M19.4 9.4L18 8'/>"),
+            dots(c, &[(17.0, 7.0, 1.3)])
+        )),
+    }
 }
 
 /// A pen in the pen menu: a round or square brush of about its size, the

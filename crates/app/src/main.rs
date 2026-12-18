@@ -23,6 +23,8 @@ mod menus;
 mod mixer;
 mod movereq;
 mod modes;
+mod pan;
+mod popup;
 mod panel;
 mod prefs;
 mod fonts;
@@ -193,6 +195,8 @@ impl App {
             Pointer::Cross | Pointer::Fill => g.window.set_cursor(CursorIcon::Crosshair),
             Pointer::Wait => g.window.set_cursor(CursorIcon::Wait),
             Pointer::Move => g.window.set_cursor(CursorIcon::Move),
+            Pointer::Grab => g.window.set_cursor(CursorIcon::Grab),
+            Pointer::Grabbing => g.window.set_cursor(CursorIcon::Grabbing),
         }
     }
 
@@ -266,6 +270,7 @@ fn map_key(key: &WKey) -> Option<Key> {
             NamedKey::Escape => Key::Esc,
             NamedKey::Enter => Key::Return,
             NamedKey::Backspace => Key::Backspace,
+            NamedKey::Delete => Key::Delete,
             NamedKey::ArrowLeft => Key::Left,
             NamedKey::ArrowRight => Key::Right,
             NamedKey::ArrowUp => Key::Up,
@@ -389,6 +394,8 @@ impl ApplicationHandler for App {
                     1
                 } else if self.buttons & 2 != 0 {
                     2
+                } else if self.buttons & 4 != 0 {
+                    4
                 } else {
                     0
                 };
@@ -406,6 +413,7 @@ impl ApplicationHandler for App {
                 let but = match button {
                     MouseButton::Left => 1,
                     MouseButton::Right => 2,
+                    MouseButton::Middle => 4,
                     _ => return,
                 };
                 let (x, y) = self.dp.pointer;
@@ -417,6 +425,21 @@ impl ApplicationHandler for App {
                     input::mouse(&mut self.dp, Why::Up, but, x, y);
                 }
                 self.handle_requests(event_loop);
+                self.request_redraw();
+            }
+            WindowEvent::PinchGesture { delta, .. } => {
+                // A trackpad pinch zooms the view around the pointer.
+                self.dp.pinch += delta;
+                while self.dp.pinch.abs() >= 0.12 {
+                    let d = self.dp.pinch.signum();
+                    self.dp.pinch -= d * 0.12;
+                    let at = self.dp.pointer;
+                    match self.dp.pane_at(at.0, at.1) {
+                        Some(crate::dp::Pane::Mag) => self.dp.mag_zoom_at(d as i32, at),
+                        Some(_) => self.dp.zoom_step(d as i32, Some(at)),
+                        None => self.dp.zoom_step(d as i32, None),
+                    }
+                }
                 self.request_redraw();
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -452,7 +475,15 @@ impl ApplicationHandler for App {
                 self.request_redraw();
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                let space = event.logical_key == WKey::Named(NamedKey::Space);
                 if event.state != ElementState::Pressed {
+                    if space {
+                        self.dp.space_released();
+                        self.request_redraw();
+                    }
+                    return;
+                }
+                if space && event.repeat {
                     return;
                 }
                 // With Ctrl, the key as if no modifier were held.
@@ -476,10 +507,18 @@ impl ApplicationHandler for App {
                 // Buttons released elsewhere won't be reported.
                 if self.buttons != 0 {
                     let (x, y) = self.dp.pointer;
-                    let but = if self.buttons & 1 != 0 { 1 } else { 2 };
+                    let but = if self.buttons & 1 != 0 {
+                        1
+                    } else if self.buttons & 2 != 0 {
+                        2
+                    } else {
+                        4
+                    };
                     self.buttons = 0;
                     input::mouse(&mut self.dp, Why::Up, but, x, y);
                 }
+                // A Space released elsewhere won't be either.
+                self.dp.space_released();
             }
             _ => {}
         }
